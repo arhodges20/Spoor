@@ -1,0 +1,426 @@
+"""HTML pages: setup wizard, dashboard, targets, settings, campaigns.
+
+Forms post back and redirect (Post/Redirect/Get). HTMX is used for the live status panel and
+for running preflight without a full page reload. Every route requires admin auth.
+"""
+
+from __future__ import annotations
+
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+
+from .. import SAFETY_BANNER, __version__, answerkey
+from ..generator import PROFILES
+from ..library import CHANNELS, PHASES
+from ..preflight import fix_script, run_preflight
+from ..scope import ScopeError, check_host, parse_allowlist
+from .api import status_payload
+from .auth import require_admin
+
+router = APIRouter(dependencies=[Depends(require_admin)], include_in_schema=False)
+templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
+
+DIFFICULTY = {1: "Easy (loud)", 2: "Medium", 3: "Hard (quiet)"}
+NOISE_LEVELS = {0.0: "Off", 0.2: "Low", 0.5: "Medium", 0.8: "High"}
+WIZARD_STEPS = ["Scope", "Target", "Preflight", "Campaign settings", "Finish"]
+
+
+# ---------------------------------------------------------------------- template helpers
+def fmt_ts(ts: float | None) -> str:
+    if not ts:
+        return "—"
+    return datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%d %H:%M:%SZ")
+
+
+def fmt_eta(ts: float | None, now: float | None = None) -> str:
+    if not ts:
+        return "—"
+    delta = ts - (now if now is not None else time.time())
+    if delta <= 0:
+        return "due now"
+    minutes = int(delta // 60)
+    if minutes < 1:
+        return f"in {int(delta)}s"
+    if minutes < 120:
+        return f"in {minutes} min"
+    return f"in {minutes // 60} h {minutes % 60} min"
+
+
+templates.env.filters["ts"] = fmt_ts
+templates.env.globals.update(
+    banner=SAFETY_BANNER,
+    version=__version__,
+    PHASES=PHASES,
+    CHANNELS=CHANNELS,
+    PROFILES=PROFILES,
+    DIFFICULTY=DIFFICULTY,
+    NOISE_LEVELS=NOISE_LEVELS,
+)
+
+
+def render(request: Request, name: str, **ctx) -> HTMLResponse:
+    ctx.setdefault("ok", request.query_params.get("ok"))
+    ctx.setdefault("err", request.query_params.get("err"))
+    ctx["settings"] = ctx.get("settings") or request.app.state.db.get_settings()
+    ctx["now"] = request.app.state.clock()
+    ctx["eta"] = lambda ts: fmt_eta(ts, ctx["now"])
+    return templates.TemplateResponse(request, name, ctx)
+
+
+def redirect(path: str, **params) -> RedirectResponse:
+    query = {k: v for k, v in params.items() if v}
+    url = path + ("?" + urlencode(query) if query else "")
+    return RedirectResponse(url, status_code=303)
+
+
+def state(request: Request):
+    return request.app.state
+
+
+# ---------------------------------------------------------------------- dashboard
+@router.get("/", response_class=HTMLResponse)
+def dashboard(request: Request):
+    s = state(request)
+    settings = s.db.get_settings()
+    if not settings["wizard_done"]:
+        return redirect("/wizard")
+    return render(
+        request,
+        "dashboard.html",
+        status=status_payload(request),
+        campaigns=s.db.list_campaigns(limit=5),
+        targets=s.db.list_targets(),
+    )
+
+
+@router.get("/partials/status", response_class=HTMLResponse)
+def status_partial(request: Request):
+    return render(request, "_status.html", status=status_payload(request))
+
+
+@router.post("/run")
+async def run_now(request: Request):
+    form = await request.form()
+    seed_text = str(form.get("seed", "")).strip()
+    target_text = str(form.get("target_id", "")).strip()
+    try:
+        seed = int(seed_text) if seed_text else None
+        target_id = int(target_text) if target_text else None
+    except ValueError:
+        return redirect("/", err="Seed must be a whole number.")
+    try:
+        cid = state(request).scheduler.create_campaign(seed=seed, target_id=target_id)
+    except ValueError as exc:
+        return redirect("/", err=str(exc))
+    c = state(request).db.get_campaign(cid)
+    return redirect(f"/campaigns/{cid}", ok=f"Campaign #{cid} started with seed {c['seed']}.")
+
+
+@router.post("/start")
+def start(request: Request):
+    state(request).scheduler.start_continuous()
+    return redirect("/", ok="Continuous mode started.")
+
+
+@router.post("/pause")
+def pause(request: Request):
+    state(request).scheduler.pause()
+    return redirect("/", ok="Paused. Pending cleanup will still run.")
+
+
+@router.post("/kill")
+def kill(request: Request):
+    r = state(request).scheduler.kill_switch()
+    return redirect(
+        "/", ok=f"Kill switch: paused, {r['aborted']} steps aborted, {r['cleanup']} cleanups now."
+    )
+
+
+# ---------------------------------------------------------------------- wizard
+@router.get("/wizard", response_class=HTMLResponse)
+def wizard(request: Request, step: int = 1):
+    s = state(request)
+    targets = s.db.list_targets()
+    step = max(1, min(step, len(WIZARD_STEPS)))
+    return render(
+        request,
+        "wizard.html",
+        step=step,
+        steps=WIZARD_STEPS,
+        target=targets[-1] if targets else None,
+        advertise_host=s.config.advertise_host,
+    )
+
+
+@router.post("/wizard/scope")
+async def wizard_scope(request: Request):
+    form = await request.form()
+    err = save_scope(request, str(form.get("scope_cidrs", "")))
+    if err:
+        return redirect("/wizard", step=1, err=err)
+    return redirect("/wizard", step=2)
+
+
+@router.post("/wizard/target")
+async def wizard_target(request: Request):
+    form = await request.form()
+    tid, err = add_target_from_form(request, form)
+    if err:
+        return redirect("/wizard", step=2, err=err)
+    return redirect("/wizard", step=3, ok="Target added. Run preflight next.")
+
+
+@router.post("/wizard/settings")
+async def wizard_settings(request: Request):
+    form = await request.form()
+    err = save_settings_from_form(request, form)
+    if err:
+        return redirect("/wizard", step=4, err=err)
+    return redirect("/wizard", step=5)
+
+
+@router.post("/wizard/finish")
+def wizard_finish(request: Request):
+    state(request).db.update_settings(wizard_done=True)  # stays paused (safe default)
+    return redirect("/", ok="Setup complete. Spoor is paused: press Start or Run campaign now.")
+
+
+# ---------------------------------------------------------------------- targets
+@router.get("/targets", response_class=HTMLResponse)
+def targets_page(request: Request):
+    return render(request, "targets.html", targets=state(request).db.list_targets(), edit=None)
+
+
+@router.get("/targets/{target_id}/edit", response_class=HTMLResponse)
+def target_edit_page(request: Request, target_id: int):
+    s = state(request)
+    t = s.db.get_target(target_id)
+    if t is None:
+        raise HTTPException(status_code=404)
+    return render(request, "targets.html", targets=s.db.list_targets(), edit=t)
+
+
+@router.post("/targets")
+async def target_add(request: Request):
+    form = await request.form()
+    _, err = add_target_from_form(request, form)
+    if err:
+        return redirect("/targets", err=err)
+    return redirect("/targets", ok="Target added. Run preflight.")
+
+
+@router.post("/targets/{target_id}")
+async def target_update(request: Request, target_id: int):
+    s = state(request)
+    if s.db.get_target(target_id) is None:
+        raise HTTPException(status_code=404)
+    form = await request.form()
+    fields, err = target_fields(request, form, require_password=False)
+    if err:
+        return redirect(f"/targets/{target_id}/edit", err=err)
+    s.db.update_target(target_id, **fields)
+    return redirect("/targets", ok="Target updated. Re-run preflight.")
+
+
+@router.post("/targets/{target_id}/delete")
+def target_delete(request: Request, target_id: int):
+    s = state(request)
+    pending = s.db.query_one(
+        "SELECT COUNT(*) AS n FROM steps WHERE target_id=? AND is_cleanup=1 AND status='pending'",
+        (target_id,),
+    )["n"]
+    if pending:
+        return redirect(
+            "/targets",
+            err=f"This target still has {pending} pending cleanup step(s). Let them finish "
+            "(or use the kill switch) before deleting it.",
+        )
+    s.db.delete_target(target_id)
+    return redirect("/targets", ok="Target deleted.")
+
+
+@router.post("/targets/{target_id}/preflight", response_class=HTMLResponse)
+def target_preflight(request: Request, target_id: int):
+    s = state(request)
+    t = s.db.get_target(target_id)
+    if t is None:
+        raise HTTPException(status_code=404)
+    settings = s.db.get_settings()
+    overall, checks = run_preflight(
+        host=t.host,
+        creds=s.db.credentials(t),
+        scope_cidrs=settings["scope_cidrs"],
+        channels=settings["channels"],
+        executors=s.scheduler.executors,
+        now=s.clock(),
+        resolver=s.resolver,
+        **getattr(s, "preflight_overrides", {}),
+    )
+    s.db.set_preflight(target_id, overall, checks, s.clock())
+    return render(request, "_preflight.html", target=s.db.get_target(target_id))
+
+
+@router.get("/targets/{target_id}/fix-script.ps1", response_class=PlainTextResponse)
+def target_fix_script(request: Request, target_id: int):
+    s = state(request)
+    t = s.db.get_target(target_id)
+    if t is None:
+        raise HTTPException(status_code=404)
+    return PlainTextResponse(
+        fix_script(t.preflight, s.config.advertise_host),
+        headers={"Content-Disposition": f'attachment; filename="Enable-SpoorTarget-{t.id}.ps1"'},
+    )
+
+
+# ---------------------------------------------------------------------- settings
+@router.get("/settings", response_class=HTMLResponse)
+def settings_page(request: Request):
+    return render(request, "settings.html")
+
+
+@router.post("/settings")
+async def settings_save(request: Request):
+    form = await request.form()
+    err = save_scope(request, str(form.get("scope_cidrs", "")))
+    err = err or save_settings_from_form(request, form, include_schedule=True)
+    if err:
+        return redirect("/settings", err=err)
+    return redirect("/settings", ok="Settings saved.")
+
+
+# ---------------------------------------------------------------------- campaigns
+@router.get("/campaigns", response_class=HTMLResponse)
+def campaigns_page(request: Request):
+    return render(request, "campaigns.html", campaigns=state(request).db.list_campaigns())
+
+
+@router.get("/campaigns/{campaign_id}", response_class=HTMLResponse)
+def campaign_detail(request: Request, campaign_id: int):
+    s = state(request)
+    c = s.db.get_campaign(campaign_id)
+    if c is None:
+        raise HTTPException(status_code=404)
+    key = answerkey.build(s.db, campaign_id) if c["revealed_at"] else None
+    return render(
+        request,
+        "campaign_detail.html",
+        campaign=c,
+        summary=answerkey.summary(s.db, campaign_id),
+        key=key,
+    )
+
+
+@router.post("/campaigns/{campaign_id}/reveal")
+def campaign_reveal(request: Request, campaign_id: int):
+    s = state(request)
+    if s.db.get_campaign(campaign_id) is None:
+        raise HTTPException(status_code=404)
+    answerkey.reveal(s.db, campaign_id, s.clock())
+    return redirect(f"/campaigns/{campaign_id}")
+
+
+# ---------------------------------------------------------------------- form helpers
+def save_scope(request: Request, text: str) -> str | None:
+    cidrs = [c.strip() for c in text.replace(",", "\n").splitlines() if c.strip()]
+    if not cidrs:
+        return "Enter at least one lab CIDR, e.g. 192.168.56.0/24."
+    try:
+        parse_allowlist(cidrs)
+    except ScopeError as exc:
+        return str(exc)
+    state(request).db.update_settings(scope_cidrs=cidrs)
+    return None
+
+
+def target_fields(request: Request, form, require_password: bool) -> tuple[dict, str | None]:
+    host = str(form.get("host", "")).strip()
+    username = str(form.get("username", "")).strip()
+    password = str(form.get("password", ""))
+    domain = str(form.get("domain", "")).strip()
+    name = str(form.get("name", "")).strip() or host
+    if not host or not username:
+        return {}, "Host and username are required."
+    if require_password and not password:
+        return {}, "Password is required."
+    settings = state(request).db.get_settings()
+    scope = check_host(host, settings["scope_cidrs"], state(request).resolver)
+    if not scope.ok:
+        return {}, f"Refused by scope guard: {scope.reason}"
+    return {
+        "name": name[:100],
+        "host": host,
+        "username": username,
+        "domain": domain,
+        "password": password or None,
+    }, None
+
+
+def add_target_from_form(request: Request, form) -> tuple[int | None, str | None]:
+    fields, err = target_fields(request, form, require_password=True)
+    if err:
+        return None, err
+    s = state(request)
+    tid = s.db.add_target(
+        name=fields["name"],
+        host=fields["host"],
+        username=fields["username"],
+        password=fields["password"],
+        domain=fields["domain"],
+        now=s.clock(),
+    )
+    return tid, None
+
+
+def _int(form, key: str, lo: int, hi: int, default: int) -> int:
+    try:
+        return max(lo, min(hi, int(float(str(form.get(key, default))))))
+    except ValueError:
+        return default
+
+
+def save_settings_from_form(request: Request, form, include_schedule: bool = False) -> str | None:
+    tactics = [t for t in form.getlist("tactics") if t in PHASES]
+    channels = [c for c in form.getlist("channels") if c in CHANNELS]
+    if not tactics:
+        return "Enable at least one tactic."
+    if not channels:
+        return "Enable at least one channel."
+    profile = str(form.get("profile", "random"))
+    if profile not in PROFILES:
+        return "Unknown persona."
+    try:
+        noise = max(0.0, min(1.0, float(str(form.get("noise", 0.3)))))
+    except ValueError:
+        return "Noise must be a number between 0 and 1."
+    values = {
+        "tactics": tactics,
+        "channels": channels,
+        "profile": profile,
+        "noise": noise,
+        "difficulty": _int(form, "difficulty", 1, 3, 2),
+        "linger_min": _int(form, "linger_min", 0, 1440, 10),
+        "allow_system_changes": form.get("allow_system_changes") == "on",
+    }
+    if include_schedule:
+        syslog_protocol = str(form.get("syslog_protocol", "udp"))
+        syslog_when = str(form.get("syslog_when", "reveal"))
+        values.update(
+            frequency_min=_int(form, "frequency_min", 5, 10080, 60),
+            active_start=_int(form, "active_start", 0, 23, 8),
+            active_end=_int(form, "active_end", 0, 23, 22),
+            syslog_enabled=form.get("syslog_enabled") == "on",
+            syslog_host=str(form.get("syslog_host", "")).strip(),
+            syslog_port=_int(form, "syslog_port", 1, 65535, 514),
+            syslog_protocol=syslog_protocol if syslog_protocol in ("udp", "tcp") else "udp",
+            syslog_when=syslog_when if syslog_when in ("reveal", "complete") else "reveal",
+        )
+        if values["syslog_enabled"] and not values["syslog_host"]:
+            return "Syslog forwarding needs a destination host."
+    state(request).db.update_settings(**values)
+    return None

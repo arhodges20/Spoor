@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+<form method="post" action="/settings">
+  <article>
+    <h3>Scope</h3>
+    <label>Allowed CIDRs <small>(one per line; must be private ranges)</small>
+      <textarea name="scope_cidrs" rows="3" required>{{ settings.scope_cidrs|join('\n') }}</textarea>
+    </label>
+  </article>
+  <article>
+    <h3>Campaigns</h3>
+    {% include "_campaign_settings.html" %}
+  </article>
+  <article>
+    <h3>Continuous mode</h3>
+    <div class="grid">
+      <label>Frequency (min, randomised ±50%)
+        <input type="number" name="frequency_min" min="5" max="10080" value="{{ settings.frequency_min }}"></label>
+      <label>Active from (hour)
+        <input type="number" name="active_start" min="0" max="23" value="{{ settings.active_start }}"></label>
+      <label>Active until (hour)
+        <input type="number" name="active_end" min="0" max="23" value="{{ settings.active_end }}"></label>
+    </div>
+    <small class="muted">Hours use the container's local time (set <code>TZ</code> in .env). Same start and end = always active.</small>
+  </article>
+  <article>
+    <h3>Answer key → syslog <small>(off by default to avoid spoilers)</small></h3>
+    <label><input type="checkbox" role="switch" name="syslog_enabled" {% if settings.syslog_enabled %}checked{% endif %}> Forward answer keys (RFC 5424)</label>
+    <div class="grid">
+      <label>Host <input name="syslog_host" value="{{ settings.syslog_host }}" placeholder="192.168.56.5"></label>
+      <label>Port <input type="number" name="syslog_port" value="{{ settings.syslog_port }}"></label>
+      <label>Protocol
+        <select name="syslog_protocol">
+          {% for p in ['udp', 'tcp'] %}<option {% if settings.syslog_protocol == p %}selected{% endif %}>{{ p }}</option>{% endfor %}
+        </select></label>
+      <label>Send
+        <select name="syslog_when">
+          <option value="reveal" {% if settings.syslog_when == 'reveal' %}selected{% endif %}>after reveal</option>
+          <option value="complete" {% if settings.syslog_when == 'complete' %}selected{% endif %}>on completion</option>
+        </select></label>
+    </div>
+    <small class="muted">Send to a separate index/destination from your hunting data, or you'll spoil the exercise.</small>
+  </article>
+  <button type="submit">Save settings</button>
+</form>
+{% endblock %}

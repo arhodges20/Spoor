@@ -1,0 +1,28 @@
+/* Spoor: small additions on top of Pico (purple theme). */
+.brand { text-decoration: none; }
+.mascot { font-size: 1.4em; filter: hue-rotate(220deg) saturate(1.6); }
+.muted { color: var(--pico-muted-color); }
+.flash { padding: .6rem 1rem; border-radius: var(--pico-border-radius); }
+.flash.ok { background: #1f4d2b; color: #d9f7e1; }
+.flash.err { background: #5c1f24; color: #ffd9dc; }
+.pill { display: inline-block; padding: .05rem .55rem; border-radius: 1rem; font-size: .8em;
+        background: var(--pico-secondary-background); color: var(--pico-secondary-inverse); }
+.pill.running, .pill.done, .pill.pass { background: #2e7d32; color: #fff; }
+.pill.paused, .pill.pending, .pill.dispatched, .pill.warn, .pill.unknown { background: #8d6e00; color: #fff; }
+.pill.failed, .pill.unreachable, .pill.lost, .pill.fail, .pill.aborted { background: #b71c1c; color: #fff; }
+.pill.blocked { background: #6a1b9a; color: #fff; }
+.pill.completed, .pill.skipped { background: #455a64; color: #fff; }
+button.kill { background: #b71c1c; border-color: #b71c1c; margin-top: .5rem; }
+button.big { font-size: 1.2em; padding: .8rem 1.6rem; }
+button.link { background: none; border: none; padding: 0; color: var(--pico-primary); width: auto; margin: 0; }
+small.warn { color: #ffb74d; display: block; margin-top: .25rem; }
+table.preflight td.icon { width: 2rem; text-align: center; font-weight: bold; }
+tr.pf-pass td.icon { color: #66bb6a; } tr.pf-fail td.icon { color: #ef5350; }
+tr.pf-warn td.icon { color: #ffb74d; } tr.pf-info td.icon { color: #64b5f6; }
+table.answer-key { font-size: .85em; }
+tr.cat-noise { opacity: .7; }
+tr.cat-cleanup { font-style: italic; }
+pre { white-space: pre-wrap; word-break: break-all; font-size: .8em; max-height: 20rem; }
+.htmx-indicator { display: none; } .htmx-request .htmx-indicator, .htmx-request.htmx-indicator { display: inline; }
+footer { margin-top: 3rem; border-top: 1px solid var(--pico-muted-border-color); padding-top: 1rem; }
+fieldset label { display: inline-block; margin-right: 1.2rem; }

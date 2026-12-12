@@ -1,0 +1,13 @@
+<form method="post" action="{{ action }}">
+  <div class="grid">
+    <label>Host or IP <input name="host" required value="{{ t.host if t else '' }}" placeholder="192.168.56.10"></label>
+    <label>Display name <input name="name" value="{{ t.name if t else '' }}" placeholder="win10-lab"></label>
+  </div>
+  <div class="grid">
+    <label>Username <input name="username" required value="{{ t.username if t else '' }}" placeholder="spoor-svc" autocomplete="off"></label>
+    <label>Password <input name="password" type="password" {% if not t %}required{% endif %} autocomplete="new-password"
+           placeholder="{{ 'leave blank to keep current' if t else '' }}"></label>
+    <label>Domain <small>(optional)</small> <input name="domain" value="{{ t.domain if t else '' }}" placeholder="LAB"></label>
+  </div>
+  <button type="submit">{{ submit }}</button>
+</form>

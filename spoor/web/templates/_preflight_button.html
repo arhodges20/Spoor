@@ -1,0 +1,5 @@
+<button type="button" class="secondary"
+        hx-post="/targets/{{ target.id }}/preflight"
+        hx-target="#preflight-{{ target.id }}" hx-swap="outerHTML"
+        hx-indicator="#pf-spin-{{ target.id }}" hx-disabled-elt="this">Run preflight</button>
+<span id="pf-spin-{{ target.id }}" class="htmx-indicator" aria-busy="true">checking (can take a minute)…</span>

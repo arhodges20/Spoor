@@ -25,6 +25,8 @@ from .library import get_library
 from .scheduler import Scheduler
 from .scope import Resolver
 from .sink import build_router as build_sink_router
+from .web.api import router as api_router
+from .web.routes import router as web_router
 
 log = logging.getLogger("spoor")
 WEB_DIR = Path(__file__).parent / "web"
@@ -80,17 +82,10 @@ def create_app(
         db.query_one("SELECT 1 AS ok")
         return {"ok": True, "version": __version__}
 
-    from .web.api import router as api_router
-
     app.include_router(build_sink_router())
     app.include_router(api_router)
-    try:
-        from .web.routes import router as web_router
-
-        app.include_router(web_router)
-        app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
-    except ImportError:  # pragma: no cover - web UI is optional during early phases
-        pass
+    app.include_router(web_router)
+    app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
     return app
 
 

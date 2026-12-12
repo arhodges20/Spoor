@@ -1,0 +1,22 @@
+{% if campaigns %}
+<figure>
+<table>
+  <thead><tr><th>#</th><th>Target</th><th>Persona</th><th>Seed</th><th>Started</th><th>Status</th><th>Steps</th></tr></thead>
+  <tbody>
+  {% for c in campaigns %}
+    <tr>
+      <td><a href="/campaigns/{{ c.id }}">#{{ c.id }}</a></td>
+      <td>{{ c.target_name }}</td>
+      <td>{% if c.revealed_at %}{{ c.profile }}{% else %}<span class="muted">hidden</span>{% endif %}</td>
+      <td><code>{{ c.seed }}</code></td>
+      <td>{{ c.created_at|ts }}</td>
+      <td><span class="pill {{ c.status }}">{{ c.status }}</span></td>
+      <td>{{ c.finished_steps }} / {{ c.total_steps }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</figure>
+{% else %}
+<p class="muted">No campaigns yet.</p>
+{% endif %}

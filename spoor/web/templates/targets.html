@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Targets{% endblock %}
+{% block content %}
+<h1>Targets</h1>
+<p class="muted">Windows hosts Spoor may run techniques on. Each must be inside your scope allowlist
+  ({{ settings.scope_cidrs|join(', ') or 'not set' }}) and a private address.</p>
+
+{% for t in targets %}
+<article>
+  <header>
+    <strong>{{ t.name }}</strong> · {{ t.host }} · <code>{{ t.account }}</code>
+    <span style="float:right">
+      <a href="/targets/{{ t.id }}/edit">Edit</a> ·
+      <form method="post" action="/targets/{{ t.id }}/delete" style="display:inline"
+            onsubmit="return confirm('Delete target {{ t.name }}?');">
+        <button type="submit" class="link">Delete</button>
+      </form>
+    </span>
+  </header>
+  {% set target = t %}
+  {% include "_preflight.html" %}
+  {% include "_preflight_button.html" %}
+</article>
+{% else %}
+<p class="muted">No targets yet.</p>
+{% endfor %}
+
+<article>
+  {% if edit %}
+    <h3>Edit {{ edit.name }}</h3>
+    {% with t=edit, action="/targets/" ~ edit.id, submit="Save target" %}{% include "_target_form.html" %}{% endwith %}
+  {% else %}
+    <h3>Add target</h3>
+    {% with t=None, action="/targets", submit="Add target" %}{% include "_target_form.html" %}{% endwith %}
+  {% endif %}
+</article>
+{% endblock %}

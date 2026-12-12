@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Setup{% endblock %}
+{% block content %}
+<h1>Set up Spoor</h1>
+<nav aria-label="breadcrumb">
+  <ul>{% for name in steps %}<li>{% if loop.index == step %}<strong>{{ loop.index }}. {{ name }}</strong>{% elif loop.index < step %}<a href="/wizard?step={{ loop.index }}">{{ loop.index }}. {{ name }}</a>{% else %}{{ loop.index }}. {{ name }}{% endif %}</li>{% endfor %}</ul>
+</nav>
+
+{% if step == 1 %}
+<article>
+  <h3>1. Scope</h3>
+  <p>Which lab subnets may Spoor touch? Targets outside these CIDRs, and any public address, are always refused.</p>
+  <form method="post" action="/wizard/scope">
+    <label>Allowed CIDRs <small>(one per line)</small>
+      <textarea name="scope_cidrs" rows="3" required placeholder="192.168.56.0/24">{{ settings.scope_cidrs|join('\n') }}</textarea>
+    </label>
+    <button type="submit">Next</button>
+  </form>
+</article>
+{% elif step == 2 %}
+<article>
+  <h3>2. First target</h3>
+  <p>A Windows VM you own, with a lab-only local admin account (e.g. <code>spoor-svc</code>). Run
+     <code>scripts/Enable-SpoorTarget.ps1 -SpoorHost {{ advertise_host }}</code> on it first.
+     The password is encrypted at rest and never shown again.</p>
+  {% with t=None, action="/wizard/target", submit="Add target" %}{% include "_target_form.html" %}{% endwith %}
+</article>
+{% elif step == 3 %}
+<article>
+  <h3>3. Preflight</h3>
+  {% if target %}
+    <p>Checks connectivity, credentials and logging on <strong>{{ target.name }}</strong>. Fix any ✗, then re-run. ⚠ is OK.</p>
+    {% include "_preflight.html" %}
+    {% include "_preflight_button.html" %}
+    <p><a href="/wizard?step=4" role="button">Next</a></p>
+  {% else %}
+    <p>Add a target first. <a href="/wizard?step=2">Back</a></p>
+  {% endif %}
+</article>
+{% elif step == 4 %}
+<article>
+  <h3>4. Campaign settings</h3>
+  <p>For a first run: Easy, Low noise, linger 5 min, commodity-loader, system changes on.</p>
+  <form method="post" action="/wizard/settings">
+    {% include "_campaign_settings.html" %}
+    <button type="submit">Next</button>
+  </form>
+</article>
+{% else %}
+<article>
+  <h3>5. Finish</h3>
+  <p>Spoor will stay <strong>paused</strong> until you press Start on the dashboard, or run a single campaign with
+     <em>Run campaign now</em>.</p>
+  <form method="post" action="/wizard/finish"><button type="submit" class="big">Finish setup</button></form>
+</article>
+{% endif %}
+{% endblock %}

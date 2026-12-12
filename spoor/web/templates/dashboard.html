@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<h1>Dashboard</h1>
+{% include "_status.html" %}
+
+<div class="grid">
+  <article>
+    <h3>Run campaign now</h3>
+    <form method="post" action="/run">
+      <label>Seed <small>(optional: reuse one to replay a campaign)</small>
+        <input type="number" name="seed" min="0" placeholder="random">
+      </label>
+      {% if targets|length > 1 %}
+      <label>Target
+        <select name="target_id">
+          <option value="">Random eligible target</option>
+          {% for t in targets %}<option value="{{ t.id }}">{{ t.name }} ({{ t.host }})</option>{% endfor %}
+        </select>
+      </label>
+      {% endif %}
+      <button type="submit">Run campaign now</button>
+    </form>
+  </article>
+  <article>
+    <h3>Controls</h3>
+    {% if status.paused %}
+      <form method="post" action="/start"><button type="submit" class="big">▶ Start continuous mode</button></form>
+    {% else %}
+      <form method="post" action="/pause"><button type="submit" class="secondary">⏸ Pause</button></form>
+    {% endif %}
+    <form method="post" action="/kill"
+          onsubmit="return confirm('Kill switch: pause, abort every pending attack step and run cleanup now?');">
+      <button type="submit" class="kill">■ Kill switch</button>
+    </form>
+    <small class="muted">Kill = pause + abort pending attack/noise steps + run cleanup immediately.</small>
+  </article>
+</div>
+
+<h3>Recent campaigns</h3>
+{% include "_campaign_table.html" %}
+{% endblock %}

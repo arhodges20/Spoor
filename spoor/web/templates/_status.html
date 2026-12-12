@@ -1,0 +1,22 @@
+<article id="status" hx-get="/partials/status" hx-trigger="every 5s" hx-swap="outerHTML">
+  <header>
+    {% if status.paused %}
+      <span class="pill paused">⏸ Paused</span>
+    {% else %}
+      <span class="pill running">▶ Running (continuous)</span>
+    {% endif %}
+  </header>
+  {% if not status.paused %}
+    <p>Next campaign: <strong>{{ eta(settings.next_campaign_at) }}</strong>
+      <small>(active hours {{ settings.active_start }}:00–{{ settings.active_end }}:00, ~every {{ settings.frequency_min }} min)</small></p>
+  {% endif %}
+  {% if status.running %}
+    {% for c in status.running %}
+      <p><a href="/campaigns/{{ c.id }}">Campaign #{{ c.id }}</a> on {{ c.target }}:
+        {{ c.finished_steps }} / {{ c.total_steps }} steps</p>
+      <progress value="{{ c.finished_steps }}" max="{{ c.total_steps }}"></progress>
+    {% endfor %}
+  {% else %}
+    <p class="muted">No campaign running.</p>
+  {% endif %}
+</article>

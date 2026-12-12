@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Campaign #{{ campaign.id }}{% endblock %}
+{% block content %}
+<h1>Campaign #{{ campaign.id }}</h1>
+<p>
+  Target <strong>{{ campaign.target_name }}</strong> ({{ campaign.target_host }}) ·
+  seed <code>{{ campaign.seed }}</code> · {{ campaign.trigger }} ·
+  started {{ campaign.created_at|ts }} ·
+  <span class="pill {{ campaign.status }}">{{ campaign.status }}</span>
+  {% if campaign.finished_at %}· finished {{ campaign.finished_at|ts }}{% endif %}
+</p>
+
+{% if not key %}
+<article class="hidden-key">
+  <h3>🔒 Answer key hidden</h3>
+  <p>{{ summary.total_steps }} steps planned ({{ summary.finished_steps }} finished, {{ summary.pending_steps }} pending).
+     Hunt first, then reveal.</p>
+  <details>
+    <summary>Hunting pivots</summary>
+    <ul>
+      <li>Process creations whose parent is <code>wsmprovhost.exe</code>, <code>winrshost.exe</code> or <code>WmiPrvSE.exe</code></li>
+      <li>Logons 4624 type 3 / 4672 from the Spoor host</li>
+      <li>Encoded PowerShell (4104, Sysmon 1), new scheduled tasks (4698), Run-key writes (Sysmon 13)</li>
+      <li>HTTP to the Spoor host on <code>/sink/…</code>, DNS lookups for <code>*.invalid</code></li>
+      <li>New files in <code>%TEMP%</code>, <code>Compress-Archive</code></li>
+    </ul>
+  </details>
+  <form method="post" action="/campaigns/{{ campaign.id }}/reveal"
+        onsubmit="return confirm('Reveal the answer key? Hunt first!');">
+    <button type="submit">Reveal answer key</button>
+  </form>
+</article>
+{% else %}
+<p>
+  Persona <strong>{{ key.campaign.persona }}</strong> ·
+  {{ key.counts.attack }} attack · {{ key.counts.noise }} noise · {{ key.counts.cleanup }} cleanup ·
+  {{ key.counts.blocked }} blocked · revealed {{ campaign.revealed_at|ts }} ·
+  <a href="/api/campaigns/{{ campaign.id }}/export" download>Export JSON</a>
+</p>
+<figure>
+<table class="answer-key">
+  <thead>
+    <tr><th>Time (UTC)</th><th>Category</th><th>Tactic</th><th>ATT&amp;CK</th><th>Technique</th>
+        <th>Channel</th><th>Source → Target</th><th>Account</th><th>Command as run</th><th>Status</th></tr>
+  </thead>
+  <tbody>
+  {% for r in key.timeline %}
+    <tr class="cat-{{ r.category }}">
+      <td><small>{{ r.time|replace('T', ' ') }}</small></td>
+      <td>{{ r.category }}</td>
+      <td>{{ r.tactic }}</td>
+      <td>{% if r.attack_id %}<code>{{ r.attack_id }}</code>{% endif %}</td>
+      <td>{{ r.technique }}</td>
+      <td>{{ r.channel }}</td>
+      <td><small>{{ r.source }} → {{ r.target }}</small></td>
+      <td><small>{{ r.account or '—' }}</small></td>
+      <td>
+        <details><summary><code>{{ r.command_as_run[:60] }}{% if r.command_as_run|length > 60 %}…{% endif %}</code></summary>
+          <pre>{{ r.command_as_run }}</pre>
+          {% if r.command != r.command_as_run %}<p><small>Decoded / inner command:</small></p><pre>{{ r.command }}</pre>{% endif %}
+          {% if r.output %}<p><small>Output:</small></p><pre>{{ r.output }}</pre>{% endif %}
+          {% if r.error %}<p><small>Error:</small></p><pre>{{ r.error }}</pre>{% endif %}
+          {% if r.sink_hits %}<p><small>Sink hits:</small></p>
+            <ul>{% for h in r.sink_hits %}<li>{{ h.time }} {{ h.kind }} from {{ h.from }} ({{ h.bytes }} bytes)</li>{% endfor %}</ul>
+          {% endif %}
+        </details>
+      </td>
+      <td><span class="pill {{ r.status }}">{{ 'attempted/blocked' if r.status == 'blocked' else r.status }}</span>
+        {% if r.exit_code is not none %}<small>rc={{ r.exit_code }}</small>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</figure>
+{% endif %}
+{% endblock %}

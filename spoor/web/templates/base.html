@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Spoor{% endblock %} · Spoor</title>
+  <link rel="stylesheet" href="/static/pico.min.css">
+  <link rel="stylesheet" href="/static/spoor.css">
+  <script src="/static/htmx.min.js" defer></script>
+</head>
+<body>
+  <header class="container">
+    <nav>
+      <ul>
+        <li><a href="/" class="brand"><span class="mascot" aria-hidden="true">🦎</span> <strong>Spoor</strong></a></li>
+      </ul>
+      <ul>
+        <li><a href="/">Dashboard</a></li>
+        <li><a href="/campaigns">Campaigns</a></li>
+        <li><a href="/targets">Targets</a></li>
+        <li><a href="/settings">Settings</a></li>
+      </ul>
+    </nav>
+  </header>
+  <main class="container">
+    {% if ok %}<p class="flash ok" role="status">{{ ok }}</p>{% endif %}
+    {% if err %}<p class="flash err" role="alert">{{ err }}</p>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="container">
+    <small>
+      <strong>{{ banner }}</strong><br>
+      Spoor v{{ version }} · LopeSec · <em>Leave tracks. Learn to hunt.</em>
+    </small>
+  </footer>
+</body>
+</html>

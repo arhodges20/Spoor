@@ -39,7 +39,7 @@ spoor = ["techniques/*.yaml", "web/templates/*.html", "web/static/*"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-filterwarnings = ["ignore:Using .httpx. with .starlette.testclient.:DeprecationWarning"]
+filterwarnings = ["ignore:Using .httpx. with .starlette.testclient."]
 
 [tool.ruff]
 line-length = 100

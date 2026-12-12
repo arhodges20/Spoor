@@ -1,0 +1,21 @@
+<div id="preflight-{{ target.id }}">
+  <p>Preflight: <span class="pill {{ target.preflight_status }}">{{ target.preflight_status }}</span>
+    {% if target.preflight_at %}<small>at {{ target.preflight_at|ts }}</small>{% endif %}</p>
+  {% if target.preflight %}
+  <table class="preflight">
+    <tbody>
+    {% for c in target.preflight %}
+      <tr class="pf-{{ c.status }}">
+        <td class="icon">{{ c.icon }}</td>
+        <td>{{ c.name }}</td>
+        <td><small>{{ c.detail }}</small></td>
+        <td><small>{{ c.fix }}</small></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if target.preflight_status != 'pass' %}
+    <p><a href="/targets/{{ target.id }}/fix-script.ps1" download>Download tailored fix script (Enable-SpoorTarget-{{ target.id }}.ps1)</a></p>
+  {% endif %}
+  {% endif %}
+</div>

@@ -61,3 +61,25 @@ def lab(db, clock):
     )
     db.set_preflight(tid, "pass", [], clock())
     return tid
+
+
+AUTH = ("admin", "test-password")
+
+
+@pytest.fixture
+def app(config, db, clock, lab):
+    from spoor.executors.base import FakeExecutor
+    from spoor.main import create_app
+
+    fake = FakeExecutor()
+    application = create_app(config, executors={"winrm": fake, "wmi": fake}, clock=clock, db=db)
+    application.state.fake = fake
+    return application
+
+
+@pytest.fixture
+def client(app):
+    from fastapi.testclient import TestClient
+
+    with TestClient(app) as c:
+        yield c

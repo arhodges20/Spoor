@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Secrets and local state — never commit these
+.env
+data/
+*.db
+*.sqlite
+secret.key
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store

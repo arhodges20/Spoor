@@ -11,12 +11,15 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import random
 import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict
+from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .config import Config
 from .db import Database
@@ -35,6 +38,15 @@ CLEANUP_MAX_ATTEMPTS = 400  # ~a week of retries at the cap, then give up and sa
 START_DELAY_S = (60, 300)  # first continuous campaign lands 1-5 min after pressing Start
 
 ELIGIBLE_PREFLIGHT = ("pass", "warn")
+
+
+def container_local_hour(ts: float) -> int:
+    """Hour of day in the container's TZ (an IANA name like "Europe/London"; default UTC)."""
+    try:
+        tz = ZoneInfo(os.environ.get("TZ", "UTC") or "UTC")
+    except (ZoneInfoNotFoundError, ValueError):
+        tz = ZoneInfo("UTC")
+    return datetime.fromtimestamp(ts, tz).hour
 
 
 def in_active_hours(hour: int, start: int, end: int) -> bool:
@@ -79,7 +91,7 @@ class Scheduler:
         self.config = config
         self.executors = executors
         self.clock = clock
-        self.local_hour = local_hour or (lambda ts: time.localtime(ts).tm_hour)
+        self.local_hour = local_hour or container_local_hour
         self.resolver = resolver
         self.max_workers = max_workers
         self.timeout = timeout

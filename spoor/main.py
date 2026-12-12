@@ -91,7 +91,11 @@ def create_app(
 
 def run() -> None:
     """Entry point for ``python -m spoor.main`` (used by the Docker image)."""
+    import os
+
     import uvicorn
+
+    os.umask(0o077)  # the DB and key file hold secrets: owner-only permissions
 
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"

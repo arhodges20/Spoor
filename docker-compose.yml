@@ -1,0 +1,25 @@
+# Spoor: one container (web UI + scheduler + SQLite + remote execution + sink).
+#   cp .env.example .env   # set SPOOR_ADMIN_PASSWORD and SPOOR_ADVERTISE_HOST
+#   docker compose up -d --build
+services:
+  spoor:
+    build: .
+    image: ghcr.io/arhodges20/spoor:latest
+    container_name: spoor
+    env_file: .env
+    ports:
+      # Targets reach the sink on SPOOR_ADVERTISE_HOST:SPOOR_PORT, so the host port must match.
+      - "${SPOOR_PORT:-8000}:${SPOOR_PORT:-8000}"
+    volumes:
+      - spoor-data:/data   # SQLite DB + generated secret key. Back it up; never commit it.
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  spoor-data:

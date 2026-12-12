@@ -280,8 +280,9 @@ FIX_SECTIONS: dict[str, str] = {
 Enable-PSRemoting -Force -SkipNetworkProfileCheck | Out-Null
 Set-Item -Path WSMan:\localhost\Service\Auth\Basic -Value $false
 Set-Item -Path WSMan:\localhost\Service\AllowUnencrypted -Value $false
-New-NetFirewallRule -DisplayName 'Spoor WinRM' -Direction Inbound -Protocol TCP -LocalPort 5985 `
-  -RemoteAddress $SpoorHost -Action Allow -ErrorAction SilentlyContinue | Out-Null
+Get-NetFirewallRule -DisplayName 'Spoor WinRM' -EA SilentlyContinue | Remove-NetFirewallRule
+New-NetFirewallRule -DisplayName 'Spoor WinRM' -Group 'Spoor' -Direction Inbound -Protocol TCP `
+  -LocalPort 5985 -RemoteAddress $SpoorHost -Action Allow -Profile Any | Out-Null
 Write-Host '[+] WinRM enabled; 5985 allowed from' $SpoorHost
 """,
     "token_policy": r"""
@@ -291,14 +292,14 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies
 Write-Host '[+] LocalAccountTokenFilterPolicy = 1'
 """,
     "wmi": r"""
-# --- WMI / RPC / SMB --------------------------------------------------------------------
-Enable-NetFirewallRule -DisplayGroup 'Windows Management Instrumentation (WMI)' `
-  -ErrorAction SilentlyContinue
-New-NetFirewallRule -DisplayName 'Spoor RPC' -Direction Inbound -Protocol TCP -LocalPort 135 `
-  -RemoteAddress $SpoorHost -Action Allow -ErrorAction SilentlyContinue | Out-Null
-New-NetFirewallRule -DisplayName 'Spoor SMB' -Direction Inbound -Protocol TCP -LocalPort 445 `
-  -RemoteAddress $SpoorHost -Action Allow -ErrorAction SilentlyContinue | Out-Null
-Write-Host '[+] WMI, RPC 135 and SMB 445 allowed from' $SpoorHost
+# --- WMI / RPC / SMB (same rules as scripts/Enable-SpoorTarget.ps1) ----------------------
+foreach ($r in @(@{n='Spoor RPC Endpoint Map'; p='RPCEPMap'}, @{n='Spoor RPC Dynamic'; p='RPC'},
+                 @{n='Spoor SMB'; p='445'})) {
+  Get-NetFirewallRule -DisplayName $r.n -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+  New-NetFirewallRule -DisplayName $r.n -Group 'Spoor' -Direction Inbound -Protocol TCP `
+    -LocalPort $r.p -RemoteAddress $SpoorHost -Action Allow -Profile Any | Out-Null
+}
+Write-Host '[+] RPC (135 + dynamic) and SMB 445 allowed from' $SpoorHost
 """,
     "admin_share": r"""
 # --- ADMIN$ share -----------------------------------------------------------------------

@@ -139,3 +139,17 @@ def test_duplicate_ids_rejected(tmp_path):
     )
     with pytest.raises(LibraryError, match="duplicate"):
         load_library(tmp_path)
+
+
+def test_techniques_doc_is_current():
+    """docs/TECHNIQUES.md must be regenerated when the library changes."""
+    import importlib.util
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    spec = importlib.util.spec_from_file_location("gen", root / "scripts" / "gen_techniques_md.py")
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    assert (root / "docs" / "TECHNIQUES.md").read_text(encoding="utf-8") == gen.render(), (
+        "run: python scripts/gen_techniques_md.py"
+    )

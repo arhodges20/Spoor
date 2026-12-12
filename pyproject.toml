@@ -19,6 +19,7 @@ dependencies = [
     "impacket>=0.12",
     "cryptography>=42",
     "PyYAML>=6.0",
+    "tzdata>=2024.1",  # IANA zones for "active hours" without OS packages
 ]
 
 [project.optional-dependencies]

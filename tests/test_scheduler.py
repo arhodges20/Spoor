@@ -341,3 +341,15 @@ def test_no_eligible_target_message(db, config, clock):
 )
 def test_in_active_hours(hour, start, end, expected):
     assert in_active_hours(hour, start, end) is expected
+
+
+def test_container_local_hour_uses_tz(monkeypatch):
+    from spoor.scheduler import container_local_hour
+
+    ts = 1_700_000_000  # 2023-11-14 22:13:20 UTC
+    monkeypatch.setenv("TZ", "UTC")
+    assert container_local_hour(ts) == 22
+    monkeypatch.setenv("TZ", "Asia/Tokyo")
+    assert container_local_hour(ts) == 7
+    monkeypatch.setenv("TZ", "Not/AZone")
+    assert container_local_hour(ts) == 22

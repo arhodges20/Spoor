@@ -31,6 +31,8 @@ the contract for anyone (human or AI) changing the code.
 - Executors never raise into the scheduler; they return a `Result` with a status.
 - Tests never touch real hosts: use `FakeExecutor` (`spoor/executors/base.py`).
 - Run `ruff check . && ruff format --check . && pytest` before committing.
+- After editing technique YAML, run `python scripts/gen_techniques_md.py` (a test checks it).
+- Never commit `.env`, `data/`, or a `SPOOR_SECRET_KEY`.
 - Prefer clarity over cleverness — this codebase is read by people learning security engineering.
 - Roadmap features (beachhead implant, pivoting, Linux targets, scoring) are **out of scope**
   for v0.1. Leave `# v0.2:` markers where hooks will go; don't build them.

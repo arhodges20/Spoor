@@ -4,7 +4,8 @@ from .base import BLOCKED, DONE, FAILED, UNREACHABLE, ExecTarget, Executor, Fake
 
 
 def default_executors() -> dict[str, Executor]:
-    """The real channels. v0.2: register beachhead, smb-service and remote-schtask here."""
+    """The real channels, keyed by the name used in technique YAML and settings."""
+    # v0.2: register beachhead, smb-service and remote-schtask channels here.
     from .winrm import WinRMExecutor
     from .wmi import WMIExecutor
 

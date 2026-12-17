@@ -126,7 +126,8 @@ CREATE TABLE IF NOT EXISTS enrollment_tokens (
     run_as     TEXT NOT NULL,
     created_at REAL NOT NULL,
     expires_at REAL NOT NULL,
-    used_at    REAL
+    used_at    REAL,
+    refused_reason TEXT                                 -- set when enrollment was refused
 );
 
 CREATE TABLE IF NOT EXISTS sink_hits (
@@ -185,7 +186,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 
 PENDING = "pending"
 DISPATCHED = "dispatched"
-FINAL_STATUSES = ("done", "failed", "blocked", "unreachable", "skipped", "lost", "aborted")
+# "refused": an agent declined a command that didn't match its technique template (rule 1).
+FINAL_STATUSES = (
+    "done", "failed", "blocked", "unreachable", "skipped", "lost", "aborted", "refused",
+)  # fmt: skip
 
 
 @dataclass
@@ -618,6 +622,20 @@ class Database:
                 (now, row["token_hash"]),
             )
             return row if changed == 1 else None
+
+    def refuse_enrollment(self, token: str, reason: str) -> None:
+        """Remember why a (now used-up) token's enrollment was refused, for the UI."""
+        self.execute(
+            "UPDATE enrollment_tokens SET refused_reason=? WHERE token_hash=?",
+            (reason[:300], hash_token(token)),
+        )
+
+    def last_enrollment(self, target_id: int) -> dict | None:
+        """The most recent token row for a target (used or not)."""
+        return self.query_one(
+            "SELECT * FROM enrollment_tokens WHERE target_id=? ORDER BY created_at DESC LIMIT 1",
+            (target_id,),
+        )
 
     def pending_enrollment(self, target_id: int, now: float) -> dict | None:
         """The live (unused, unexpired) token row for a target, if any."""

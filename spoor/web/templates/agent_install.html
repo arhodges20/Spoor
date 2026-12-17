@@ -1,0 +1,63 @@
+{% extends "app.html" %}
+{% import "_macros.html" as ui %}
+{% set active_nav = "targets" %}
+{% block title %}Install agent · {{ target.name }}{% endblock %}
+{% block crumbs %}<a href="/targets">Targets</a> {{ ui.icon("chevron-right") }} <span>{{ target.name }}</span>{% endblock %}
+{% block heading %}Install the agent on {{ target.name }}{% endblock %}
+{% block content %}
+<div class="stack agent-install">
+  <section class="card">
+    <div class="card-body stack">
+      {% if install_cmd %}
+      <ol class="install-steps">
+        <li>On <strong>{{ target.name }}</strong> (<code>{{ target.host }}</code>), open <strong>Windows PowerShell as administrator</strong>.</li>
+        <li>Paste and run this command. It downloads the installer to a file, then runs it:
+          <div class="code mt-2"><pre id="install-cmd">{{ install_cmd }}</pre>{{ ui.copy_button(install_cmd, "Copy install command") }}</div>
+          <span class="hint">Single use. Expires {{ pending.expires_at|ts }} UTC. Runs as
+            <code>{{ pending.run_as }}</code>. The target must reach Spoor at <code>{{ spoor_url }}</code>.</span>
+        </li>
+        <li>Leave this page open: it updates when the agent checks in.</li>
+      </ol>
+      {% elif pending %}
+      <div class="callout info">{{ ui.icon("info") }}<div>An install command is waiting, but it is only shown once.
+        Create a new one below (the old one stops working).</div></div>
+      {% endif %}
+
+      {% include "_agent_status.html" %}
+
+      <details class="mt-2" {% if not pending and not agent %}open{% endif %}>
+        <summary class="btn btn-secondary btn-sm">{{ ui.icon("refresh") }} {{ 'New install command' if pending or agent else 'Create install command' }}</summary>
+        <form method="post" action="/targets/{{ target.id }}/agent/token" class="row mt-4">
+          <input type="hidden" name="next" value="{{ next }}">
+          <label class="label" for="ai-runas">Runs as</label>
+          <select class="input" id="ai-runas" name="run_as" style="max-width: 22rem">
+            <option value="spoor-agent" {% if not pending or pending.run_as == 'spoor-agent' %}selected{% endif %}>spoor-agent (recommended)</option>
+            <option value="SYSTEM" {% if pending and pending.run_as == 'SYSTEM' %}selected{% endif %}>SYSTEM</option>
+          </select>
+          <button type="submit" class="btn btn-primary btn-sm">{{ ui.spinner() }}Create</button>
+        </form>
+        <p class="hint mt-2">Reinstalling replaces the current agent; the old one stops being accepted.</p>
+      </details>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-body stack">
+      <h2 class="h3">What the installer creates</h2>
+      <p class="muted small">All of it is known Spoor infrastructure (not campaign activity), and
+        <code>%ProgramData%\Spoor\Uninstall-SpoorAgent.ps1</code> removes all of it.</p>
+      <ul class="small">
+        <li><code>%ProgramData%\Spoor\</code>: the agent, its config (the secret is DPAPI-protected) and a small log.</li>
+        <li>The scheduled task <code>\Spoor Agent</code> (at startup, restarts on failure).</li>
+        <li>For <code>spoor-agent</code>: that local admin account, denied interactive and RDP logon.</li>
+        <li>HTTP from the target to Spoor on <code>/agent/v1/*</code>, every 10–20 seconds.</li>
+      </ul>
+    </div>
+  </section>
+
+  <div class="form-actions">
+    <a class="btn btn-ghost" href="/targets">{{ ui.icon("chevron-left") }} Targets</a>
+    {% if next %}<a class="btn btn-primary" href="{{ next }}">Continue setup {{ ui.icon("arrow-right") }}</a>{% endif %}
+  </div>
+</div>
+{% endblock %}

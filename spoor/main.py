@@ -17,14 +17,19 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, answerkey
+from .agent.protocol import ReplayGuard
+from .agent.templates import build_allowlist
 from .config import Config, ConfigError, load_config
 from .crypto import Vault, load_or_create_key
 from .db import Database
 from .executors import Executor, default_executors
 from .library import get_library
+from .netinfo import nat_source_addresses
 from .scheduler import Scheduler
 from .scope import Resolver
+from .sink import RateLimiter
 from .sink import build_router as build_sink_router
+from .web.agent_routes import router as agent_router
 from .web.api import router as api_router
 from .web.routes import public as public_router
 from .web.routes import router as web_router
@@ -83,6 +88,13 @@ def create_app(
     app.state.session_key = derive_session_key(secret_key)
     app.state.sessions = SessionStore()
     app.add_exception_handler(LoginRequired, login_redirect)
+    # Agent mode: the command allowlist (rule 1), the replay guard (requests signed before
+    # this process started are refused), and the addresses that mean "Docker NAT".
+    app.state.agent_allowlist = build_allowlist(library)
+    app.state.replay_guard = ReplayGuard(started_at=clock())
+    app.state.agent_nat_addresses = nat_source_addresses()
+    # Install-script fetches and enrollments, per source IP (slows token guessing).
+    app.state.enroll_limiter = RateLimiter(limit=20, window=60.0)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict:
@@ -91,6 +103,7 @@ def create_app(
 
     app.include_router(build_sink_router())
     app.include_router(api_router)
+    app.include_router(agent_router)
     app.include_router(public_router)
     app.include_router(web_router)
     app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")

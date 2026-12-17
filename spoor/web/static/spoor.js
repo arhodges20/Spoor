@@ -102,6 +102,19 @@
     if (target) target.hidden = !input.checked;
   }
 
+  /* ---------------------------------------------------------------- target mode */
+  // Add target: the Agent / Agentless choice shows only that mode's fields. Hidden fields sit
+  // in a disabled fieldset, so their "required" doesn't block the form and they aren't sent.
+  function updateMode(form) {
+    var checked = form && form.querySelector("input[data-mode-switch]:checked");
+    if (!checked) return;
+    $$("[data-mode-only]", form).forEach(function (el) {
+      var on = el.dataset.modeOnly === checked.value;
+      el.hidden = !on;
+      el.disabled = !on;
+    });
+  }
+
   /* ---------------------------------------------------------------- table filters */
   function applyFilters(root) {
     var filters = $$("[data-filter]", root);
@@ -249,6 +262,7 @@
   document.addEventListener("change", function (e) {
     var t = e.target;
     if (t.matches && t.matches("[data-reveals]")) updateReveal(t);
+    if (t.matches && t.matches("input[data-mode-switch]")) updateMode(t.form);
     if (t.matches && t.matches("[data-filter]")) applyFilters(t.closest("[data-filter-table]"));
     var form = t.closest && t.closest("form[data-dirty-track]");
     if (form) checkDirty(form);
@@ -257,6 +271,9 @@
   function init(root) {
     $$("input[type=range][data-output]", root).forEach(updateRange);
     $$("[data-reveals]", root).forEach(updateReveal);
+    $$("form", root).forEach(function (f) {
+      if (f.querySelector("input[data-mode-switch]")) updateMode(f);
+    });
     $$("form[data-dirty-track]", root).forEach(function (f) { f.dataset.initial = serialize(f); checkDirty(f); });
     $$("[data-filter-table]", root).forEach(applyFilters);
     armToasts();

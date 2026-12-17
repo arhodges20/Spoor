@@ -53,14 +53,24 @@ sees exactly which transport produced each artifact.
 
 ### 2.1 Install (one-liner from the UI)
 
-"Add target → Agent" creates the target record (status `enrolling`) and shows a copy-paste
-**elevated** PowerShell one-liner:
+"Add target → Agent" creates the target record and shows a copy-paste **elevated** PowerShell
+one-liner:
 
 ```powershell
 # shown in the UI, with the real host/token filled in
-$t='<enrollment-token>'; iwr "http://<SPOOR_ADVERTISE_HOST>:<PORT>/agent/install.ps1?t=$t" `
-  -UseBasicParsing | iex
+Set-ExecutionPolicy -Scope Process Bypass -Force; Invoke-WebRequest -UseBasicParsing `
+  'http://<SPOOR_ADVERTISE_HOST>:<PORT>/agent/install.ps1?t=<token>' -OutFile "$env:TEMP\spoor-install.ps1"; `
+  & "$env:TEMP\spoor-install.ps1"
 ```
+
+The script is saved and run as a file rather than piped to `iex`, so `#Requires
+-RunAsAdministrator` is honoured and a non-elevated run fails with a clear message instead of
+half-installing. The installer deletes itself afterwards.
+
+- The token is shown **once**. Only `sha256(token)` is stored; the page receives the plain token
+  through a short-lived `HttpOnly`, `SameSite=Strict` cookie scoped to `/targets/<id>/agent`
+  (never a URL, so it doesn't land in logs or history). Reloading after it expires offers
+  "Create a new install command", which revokes the old token.
 
 - The **enrollment token** is single-use, expires in 1 hour, and is scoped to that one target
   record. It only authorises `GET /agent/install.ps1` and one `POST /agent/v1/enroll`.
@@ -108,6 +118,11 @@ checkin  POST /agent/v1/checkin     {posture...}       -> {ok, config}
 - **Poll** every **10–20 s, jittered**. The response lists the steps this agent should run now
   (only steps whose `due_at` has passed, in order, respecting pause/kill — the scheduler decides,
   not the agent). Empty list = nothing to do.
+- **Enroll** is not HMAC-signed by the agent (it has no secret yet) but needs an `X-Spoor-Nonce`;
+  the **response** is signed like every other response, keyed with the enrollment token's bytes,
+  so the installer can tell the secret came from the Spoor that issued the token. Over plain HTTP
+  this is trust-on-first-use: someone who can read the token *and* answer faster than Spoor could
+  enroll a fake server. The one-hour, single-use token keeps that window small; TLS closes it.
 - **Result** posts the outcome of one step. Idempotent on `step_id` (a retried result after a
   dropped response is accepted, not double-counted).
 
@@ -348,19 +363,21 @@ CREATE TABLE agents (
     agent_uid     TEXT NOT NULL UNIQUE,        -- opaque id in headers/URLs
     secret_enc    TEXT NOT NULL,               -- Fernet-encrypted per-agent HMAC secret
     run_as        TEXT NOT NULL,               -- 'spoor-agent' | 'SYSTEM'
-    status        TEXT NOT NULL DEFAULT 'enrolling', -- enrolling|active|stale|removed
-    hostname      TEXT, ip TEXT, os TEXT, elevated INTEGER,
+    status        TEXT NOT NULL DEFAULT 'active', -- active|uninstalling|removed|replaced
+    hostname      TEXT, ip TEXT, source_ip TEXT, os TEXT, elevated INTEGER,
     posture_json  TEXT,
     source_verified INTEGER,                   -- 0 when enrolled through Docker NAT
-    enrolled_at   REAL, last_seen REAL, missed_polls INTEGER NOT NULL DEFAULT 0
+    enrolled_at   REAL, last_seen REAL
 );
+-- "stale" is derived, not stored: now - last_seen > agent_poll_max * agent_stale_polls.
 
 CREATE TABLE enrollment_tokens (
-    token       TEXT PRIMARY KEY,              -- single-use
+    token_hash  TEXT PRIMARY KEY,              -- sha256 of the single-use token
     target_id   INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
     run_as      TEXT NOT NULL,
     created_at  REAL NOT NULL, expires_at REAL NOT NULL,
-    used_at     REAL                            -- NULL until burned
+    used_at     REAL,                          -- NULL until burned
+    refused_reason TEXT                        -- why enrollment was refused (shown in the UI)
 );
 ```
 
@@ -394,9 +411,19 @@ scripts/gen_agent_allowlist.py
 scripts/Uninstall-SpoorAgent.ps1
 ```
 
-`AgentExecutor` (a transport that enqueues a step for an agent to pull, rather than pushing) slots
-into the existing `executors` dict so the scheduler routes by `target.mode` with no special-casing
-in the scheduling loop.
+**Pull, not push.** Agent steps are stored with `channel = 'agent'`. `Scheduler.dispatch` skips
+them (the push executors never see them); `POST /agent/v1/poll` hands the next due step to the
+agent through `service.next_task`, which applies the same rules the scheduler does: cleanup-only
+while paused, one step at a time per target, a scope re-check before every hand-out, and a
+server-side template check. Results go through the same `classify()` as the push executors, so
+the answer key, retry and "lost step" housekeeping are shared. (An earlier draft of this doc had
+an `AgentExecutor` in the executors dict; the pull model is simpler because the server never has
+to hold a connection open to a host.)
+
+Actual layout: the PowerShell lives in `spoor/agent/ps/` (packaged with the wheel, so the image
+serves it) and `scripts/gen_agent_allowlist.py` writes both the allowlist block inside
+`agent.ps1` and the `scripts/Uninstall-SpoorAgent.ps1` copy; tests fail if either is stale. A
+`refused` step status records a command the agent (or server) declined to run.
 
 ---
 
@@ -426,7 +453,7 @@ Agent mode is the foundation for the roadmap items that stay **out of scope** he
 a **beachhead implant** is an agent that was dropped by a technique rather than installed by the
 user; **pivoting** is an agent relaying tasks to another host (`steps.source` already carries a
 host id for exactly this). We leave `# v0.2:` markers where those hooks go — e.g. the agent's task
-schema reserves a `source` field, and `AgentExecutor` keeps a single-target assumption with a
+schema reserves a `source` field, and `service.next_task` keeps a single-target assumption with a
 `# v0.2: pivot` note — and build **neither**.
 
 ## Non-negotiables preserved

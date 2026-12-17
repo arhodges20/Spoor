@@ -12,6 +12,7 @@ import logging
 import socket
 from datetime import UTC, datetime
 
+from .agent.launch import agent_command_line
 from .db import Database
 from .executors.base import encoded_command_line
 from .executors.wmi import wmi_command_line
@@ -41,6 +42,8 @@ def category(step: dict) -> str:
 def command_as_run(step: dict) -> str:
     """The command line as the target saw it (as closely as Spoor can know it)."""
     shell, command, channel = step["shell"], step["command"], step["channel"]
+    if channel == "agent":  # a child of the agent's powershell.exe on the target
+        return agent_command_line(shell, command)
     if channel == "wmi":
         return wmi_command_line(shell, command, "__<timestamp>")
     if shell == "powershell_encoded":

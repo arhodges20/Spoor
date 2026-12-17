@@ -35,7 +35,7 @@ dev = [
 include = ["spoor*"]
 
 [tool.setuptools.package-data]
-spoor = ["techniques/*.yaml", "web/templates/*.html", "web/static/*"]
+spoor = ["techniques/*.yaml", "web/templates/*.html", "web/static/*", "agent/ps/*.ps1"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

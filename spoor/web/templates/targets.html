@@ -18,20 +18,30 @@
     <div class="table-wrap">
     <table class="table">
       <thead>
-        <tr><th scope="col">Name</th><th scope="col" class="hide-sm">Host</th><th scope="col" class="hide-sm">Channels</th>
+        <tr><th scope="col">Name</th><th scope="col" class="hide-sm">Host</th><th scope="col" class="hide-sm">Mode</th>
             <th scope="col">Preflight</th><th scope="col" class="hide-sm">Last checked (UTC)</th><th scope="col" class="actions"><span class="sr-only">Actions</span></th></tr>
       </thead>
       <tbody>
       {% for t in targets %}
         {% set ok_checks = t.preflight|selectattr("status", "equalto", "pass")|map(attribute="id")|list %}
         <tr class="data-row">
-          <td><div class="target-name"><strong>{{ t.name }}</strong><span class="sub show-sm">{{ t.host }}</span><span class="sub">{{ t.account }}</span></div></td>
+          {% set ag = agents.get(t.id) %}
+          <td><div class="target-name"><strong>{{ t.name }}</strong><span class="sub show-sm">{{ t.host }}</span>
+            <span class="sub">{% if t.is_agent %}agent{% if ag.agent %} · {{ ag.agent.run_as }}{% endif %}{% else %}{{ t.account }}{% endif %}</span></div></td>
           <td class="mono hide-sm">{{ t.host }}</td>
           <td class="hide-sm">
+            {% if t.is_agent %}
+              <span class="tag">Agent</span>
+              {% if ag.agent and ag.stale %}<span class="faint small">stale</span>
+              {% elif ag.agent %}<span class="faint small">seen {{ ag.agent.last_seen|ts }}</span>
+              {% elif ag.waiting %}<a class="small" href="/targets/{{ t.id }}/agent">waiting for check-in</a>
+              {% else %}<a class="small" href="/targets/{{ t.id }}/agent">not installed</a>{% endif %}
+            {% else %}
             {% if not t.preflight %}<span class="faint">—</span>{% endif %}
             {% if 'winrm_auth' in ok_checks %}<span class="tag">WinRM</span>{% endif %}
             {% if 'wmi_exec' in ok_checks %}<span class="tag">WMI</span>{% endif %}
             {% if t.preflight and 'winrm_auth' not in ok_checks and 'wmi_exec' not in ok_checks %}<span class="faint small">none working</span>{% endif %}
+            {% endif %}
           </td>
           <td><span id="pf-badge-{{ t.id }}">{{ ui.badge(t.preflight_status) }}</span></td>
           <td class="mono small muted hide-sm">{{ t.preflight_at|ts }}</td>
@@ -39,9 +49,13 @@
             <details class="menu">
               <summary class="btn btn-ghost btn-icon btn-sm" aria-label="Actions for {{ t.name }}">{{ ui.icon("more") }}</summary>
               <div class="menu-list" role="menu">
+                {% if t.is_agent %}
+                <a role="menuitem" href="/targets/{{ t.id }}/agent">{{ ui.icon("terminal") }} {{ 'Reinstall agent' if ag.agent else 'Install agent' }}</a>
+                {% else %}
                 <button type="button" role="menuitem" hx-post="/targets/{{ t.id }}/preflight" hx-target="#preflight-{{ t.id }}" hx-swap="outerHTML">{{ ui.icon("refresh") }} Run preflight</button>
+                {% endif %}
                 <a role="menuitem" href="/targets/{{ t.id }}/edit">{{ ui.icon("pencil") }} Edit</a>
-                {% if t.preflight and t.preflight_status != 'pass' %}<a role="menuitem" href="/targets/{{ t.id }}/fix-script.ps1" download>{{ ui.icon("download") }} Fix script</a>{% endif %}
+                {% if not t.is_agent and t.preflight and t.preflight_status != 'pass' %}<a role="menuitem" href="/targets/{{ t.id }}/fix-script.ps1" download>{{ ui.icon("download") }} Fix script</a>{% endif %}
                 <hr>
                 <form method="post" action="/targets/{{ t.id }}/delete" data-confirm="Spoor forgets {{ t.name }} ({{ t.host }}) and its stored credentials. Past campaigns stay in history."
                       data-confirm-title="Delete target?" data-confirm-ok="Delete target" data-confirm-variant="danger">

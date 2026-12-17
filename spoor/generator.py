@@ -13,6 +13,7 @@ import secrets
 from dataclasses import asdict, dataclass, field
 
 from .library import BENIGN, CHANNELS, PHASES, Library, Technique
+from .modes import AGENT, AGENT_CHANNEL
 
 
 @dataclass(frozen=True)
@@ -193,6 +194,12 @@ def generate(
     rng = random.Random(seed)
 
     target_ids = sorted(t["id"] if isinstance(t, dict) else t.id for t in targets)
+    modes = {
+        (t["id"] if isinstance(t, dict) else t.id): (
+            t.get("mode") if isinstance(t, dict) else getattr(t, "mode", None)
+        )
+        for t in targets
+    }
     if not target_ids:
         raise ValueError("No targets available. Add a target and pass preflight first.")
     enabled_channels = [c for c in CHANNELS if c in settings.channels]
@@ -285,6 +292,13 @@ def generate(
             offset = rng.uniform(0, last_attack + 90)
             steps.append(_step(tech, tech.command, params, channel, offset, group, cleanup=False))
             group += 1
+
+    # Agent-mode targets run every step through their agent. The channels were still drawn
+    # above, so a seed gives the same techniques, timing and placeholders in either mode and
+    # only the transport differs.
+    if modes.get(target_id) == AGENT:
+        for s in steps:
+            s.channel = AGENT_CHANNEL
 
     # 7. Sort and number.
     steps.sort(key=lambda s: (s.offset_s, s.is_cleanup, s.group))

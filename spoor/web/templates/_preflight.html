@@ -8,6 +8,12 @@
       {{ ui.badge(target.preflight_status) }}
       <span class="faint xs">{% if target.preflight_at %}Last checked <span class="mono">{{ target.preflight_at|ts }}</span>{% else %}Never checked{% endif %}</span>
     </div>
+    {% if target.is_agent %}
+    {#- v0.1 slice: agent checks come from enrollment; agent preflight v2 adds a re-run. -#}
+    <div class="row">
+      <a class="btn btn-secondary btn-sm" href="/targets/{{ target.id }}/agent">{{ ui.icon("terminal") }} Agent status</a>
+    </div>
+    {% else %}
     <div class="row">
       {% if target.preflight and target.preflight_status != 'pass' %}
       <a class="btn btn-primary btn-sm" href="/targets/{{ target.id }}/fix-script.ps1" download>{{ ui.icon("download") }} Download fix script</a>
@@ -18,6 +24,7 @@
         {{ ui.spinner() }}<span class="btn-icon-default">{{ ui.icon("refresh") }}</span> {{ 'Re-run preflight' if target.preflight else 'Run preflight' }}
       </button>
     </div>
+    {% endif %}
   </div>
   {% if target.preflight %}
   <ul class="checklist">
@@ -29,9 +36,11 @@
     </li>
     {% endfor %}
   </ul>
-  {% if target.preflight_status != 'pass' %}
+  {% if target.preflight_status != 'pass' and not target.is_agent %}
   <p class="hint mt-2">The fix script is tailored to the failures above. Run it on the target as Administrator, then re-run preflight. Warnings are OK to proceed with.</p>
   {% endif %}
+  {% elif target.is_agent %}
+  <p class="hint">Filled in when the agent enrolls: how it reached Spoor, its source address, and whether it runs elevated.</p>
   {% else %}
   <p class="hint">Checks scope, WinRM and WMI reachability, credentials, admin rights, and logging (Script Block, command line, Sysmon, Defender). Takes up to a minute.</p>
   {% endif %}

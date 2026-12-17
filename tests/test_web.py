@@ -83,7 +83,12 @@ def test_wizard_flow(fresh):
     assert r.headers["location"] == "/wizard?step=2"
     assert db.get_settings()["scope_cidrs"] == ["192.168.56.0/24"]
 
-    target = {"host": "192.168.56.10", "username": "spoor-svc", "password": "Pw-123456"}
+    target = {
+        "mode": "agentless",
+        "host": "192.168.56.10",
+        "username": "spoor-svc",
+        "password": "Pw-123456",
+    }
     r = c.post("/wizard/target", data={**target, "host": "10.1.1.1"}, follow_redirects=False)
     assert "scope" in r.headers["location"].lower()
     r = c.post("/wizard/target", data=target, follow_redirects=False)
@@ -160,7 +165,15 @@ def test_settings_persist(fresh):
 def test_target_pages_never_show_password(fresh):
     c, app = fresh
     app.state.db.update_settings(scope_cidrs=["192.168.56.0/24"])
-    c.post("/targets", data={"host": "192.168.56.10", "username": "u", "password": "Sup3rS3cret!"})
+    c.post(
+        "/targets",
+        data={
+            "mode": "agentless",
+            "host": "192.168.56.10",
+            "username": "u",
+            "password": "Sup3rS3cret!",
+        },
+    )
     t = app.state.db.list_targets()[0]
     for path in ("/targets", f"/targets/{t.id}/edit", "/"):
         assert "Sup3rS3cret!" not in c.get(path).text
@@ -174,7 +187,10 @@ def test_preflight_failure_and_fix_script(fresh):
         "port_check": lambda addr, port: port != 5985,
         "share_check": lambda addr, creds: (False, "STATUS_ACCESS_DENIED"),
     }
-    c.post("/targets", data={"host": "192.168.56.10", "username": "u", "password": "p"})
+    c.post(
+        "/targets",
+        data={"mode": "agentless", "host": "192.168.56.10", "username": "u", "password": "p"},
+    )
     t = app.state.db.list_targets()[0]
     html = c.post(f"/targets/{t.id}/preflight").text
     assert "pf-fail" in html and "fix-script" in html

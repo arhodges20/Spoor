@@ -26,6 +26,7 @@ from .db import Database
 from .executors.base import DEFAULT_TIMEOUT, FAILED, UNREACHABLE, ExecTarget, Executor
 from .generator import CampaignSettings, Plan, generate
 from .library import Library
+from .modes import AGENT_CHANNEL
 from .scope import Resolver, check_host
 
 log = logging.getLogger("spoor.scheduler")
@@ -174,12 +175,16 @@ class Scheduler:
 
     # ------------------------------------------------------------------ campaigns
     def eligible_targets(self, settings: dict) -> list:
-        """Targets with a passing preflight that are in scope right now."""
+        """Targets with a passing preflight that are in scope right now.
+
+        An agent-mode target also needs a working (enrolled, not removed) agent.
+        """
         return [
             t
             for t in self.db.list_targets()
             if t.preflight_status in ELIGIBLE_PREFLIGHT
             and check_host(t.host, settings["scope_cidrs"], self.resolver).ok
+            and (not t.is_agent or self.db.current_agent(t.id) is not None)
         ]
 
     def plan_campaign(self, seed: int | None = None, target_id: int | None = None) -> Plan:
@@ -257,10 +262,13 @@ class Scheduler:
             paused = self.db.get_settings()["paused"]
             busy = self.db.busy_target_ids()
             in_flight = self.db.query_one(
-                "SELECT COUNT(*) AS n FROM steps WHERE status='dispatched'"
+                "SELECT COUNT(*) AS n FROM steps WHERE status='dispatched' AND channel != ?",
+                (AGENT_CHANNEL,),
             )["n"]
             futures: list[Future] = []
             for step in self.db.due_steps(now, cleanup_only=paused):
+                if step["channel"] == AGENT_CHANNEL:
+                    continue  # pulled by the target's agent (spoor/agent/service.py)
                 if in_flight >= self.max_workers:
                     break
                 if step["target_id"] in busy:

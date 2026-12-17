@@ -15,4 +15,9 @@ $ErrorActionPreference = 'Stop'
         if ($Action -ne 'run') { throw 'The rejected assignment changed the parameter.' }
         Write-Output "Reproduced $($_.FullyQualifiedErrorId) on PowerShell $($PSVersionTable.PSVersion)"
     }
+
+    $taskAction = [pscustomobject]@{ Type = 'MSFT_TaskExecAction' }
+    if ($Action -ne 'run' -or $taskAction.Type -ne 'MSFT_TaskExecAction') {
+        throw 'The task action changed the execution parameter.'
+    }
 }

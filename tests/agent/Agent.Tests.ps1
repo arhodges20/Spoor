@@ -42,6 +42,25 @@ BeforeAll {
     function Get-Utf8([string] $Text) { , [Text.Encoding]::UTF8.GetBytes($Text) }
 }
 
+Describe 'Installer variable scope' {
+    It 'keeps the validated agent execution parameter separate from the task action' {
+        & {
+            . (Join-Path $repo 'spoor' 'agent' 'ps' 'agent.ps1') -NoMain
+            try {
+                $action = 'MSFT_TaskExecAction'
+                throw 'Expected the validated parameter to reject a task action.'
+            } catch {
+                $_.FullyQualifiedErrorId | Should -BeLike 'ValidateSetFailure*'
+            }
+            $taskAction = [pscustomobject]@{ Type = 'MSFT_TaskExecAction' }
+            $Action | Should -BeExactly 'run'
+            $taskAction.Type | Should -BeExactly 'MSFT_TaskExecAction'
+        }
+        $installScript = Get-Content -Raw (Join-Path $repo 'spoor' 'agent' 'ps' 'install.ps1')
+        $installScript | Should -Not -Match '(?i)\$action\b'
+    }
+}
+
 Describe 'Request and response signatures' {
     It 'signs requests exactly like Spoor (<path>, body "<body>")' -ForEach $RequestCases {
         Get-SpoorRequestMac $Key $ts $nonce $method $path (Get-Utf8 $body) | Should -BeExactly $mac

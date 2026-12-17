@@ -61,6 +61,9 @@ def test_install_script_is_token_gated_and_ships_the_packaged_agent(admin, lab_a
     uninstall = re.search(r"^\$UninstB64\s+= '([^']*)'", script, re.M).group(1)
     assert base64.b64decode(uninstall) == ps_file("Uninstall-SpoorAgent.ps1")
     assert len(agent.allowlist) == len(get_library())
+    assert "$taskAction = New-ScheduledTaskAction" in script
+    assert "-Action $taskAction" in script
+    assert "Enrollment succeeded, but installation did not complete." in script
     bad = agent.client.get("/agent/install.ps1?t=not-a-real-token-at-all")
     assert bad.status_code == 404 and bad.text.startswith("throw ")
 

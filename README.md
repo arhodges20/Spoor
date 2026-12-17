@@ -116,5 +116,3 @@ safety rules live in [CLAUDE.md](CLAUDE.md).
 
 Apache-2.0. See [LICENSE](LICENSE). Responsible use and vulnerability reporting:
 [SECURITY.md](SECURITY.md).
-
-Brand: LopeSec.

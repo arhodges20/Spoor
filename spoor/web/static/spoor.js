@@ -133,25 +133,37 @@
 
   /* ---------------------------------------------------------------- copy */
   function copyText(text, btn) {
+    var feedback = btn.dataset.copyFeedback ? document.getElementById(btn.dataset.copyFeedback) : null;
     function done() {
       btn.classList.add("copied");
       var label = btn.getAttribute("aria-label");
       btn.setAttribute("aria-label", "Copied");
+      btn.setAttribute("title", "Copied");
+      if (feedback) feedback.textContent = "Copied to clipboard";
       var live = $("#sr-live");
       if (live) live.textContent = "Copied to clipboard";
-      setTimeout(function () { btn.classList.remove("copied"); if (label) btn.setAttribute("aria-label", label); }, 1500);
+      setTimeout(function () {
+        btn.classList.remove("copied");
+        if (label) { btn.setAttribute("aria-label", label); btn.setAttribute("title", label); }
+        if (feedback) feedback.textContent = "";
+      }, 2500);
+    }
+    function failed() {
+      if (feedback) feedback.textContent = "Copy failed. Select the command and copy it manually.";
     }
     if (navigator.clipboard && window.isSecureContext) {
-      navigator.clipboard.writeText(text).then(done, function () { legacyCopy(text); done(); });
-    } else { legacyCopy(text); done(); }
+      navigator.clipboard.writeText(text).then(done, function () { if (legacyCopy(text)) done(); else failed(); });
+    } else { if (legacyCopy(text)) done(); else failed(); }
   }
   function legacyCopy(text) {
     // Spoor is usually served over plain HTTP on a lab IP, where navigator.clipboard is unavailable.
     var ta = document.createElement("textarea");
     ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
     document.body.appendChild(ta); ta.select();
-    try { document.execCommand("copy"); } catch (e) { /* ignore */ }
+    var copied = false;
+    try { copied = document.execCommand("copy"); } catch (e) { /* ignore */ }
     ta.remove();
+    return copied;
   }
 
   /* ---------------------------------------------------------------- events */

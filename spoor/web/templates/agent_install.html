@@ -12,7 +12,8 @@
       <ol class="install-steps">
         <li>On <strong>{{ target.name }}</strong> (<code>{{ target.host }}</code>), open <strong>Windows PowerShell as administrator</strong>.</li>
         <li>Paste and run this command. It downloads the installer to a file, then runs it:
-          <div class="code mt-2"><pre id="install-cmd">{{ install_cmd }}</pre>{{ ui.copy_button(install_cmd, "Copy install command") }}</div>
+          <div class="code mt-2"><pre id="install-cmd">{{ install_cmd }}</pre>{{ ui.copy_button(install_cmd, "Copy install command", feedback_id="install-copy-feedback") }}</div>
+          <span id="install-copy-feedback" class="small" role="status" aria-live="polite"></span>
           <span class="hint">Single use. Expires {{ pending.expires_at|ts }} UTC. Runs as
             <code>{{ pending.run_as }}</code>. The target must reach Spoor at <code>{{ spoor_url }}</code>.</span>
         </li>

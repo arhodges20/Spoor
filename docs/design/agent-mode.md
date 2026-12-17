@@ -410,6 +410,18 @@ and flags an agent **stale after 3 missed polls** (≈ 1 min at the slow end of 
 the same hop diagram + verdict + fix snippets in the terminal. It shares the preflight v2 engine;
 with no `--user` it runs the "network test only" subset.
 
+As built (phase 9):
+- The command is `spoor.cli`, installed as the `spoor` console script; `python -m spoor` also
+  works.
+- The password is always prompted for (getpass) and is never an option, so it can't leak into
+  shell history or `ps`.
+- The scope allowlist and channels come from Settings in the shared database. `--channels`
+  overrides the channels.
+- A reverse-path hit recorded by the running server counts, because both use the same database.
+- `--json` prints the stored report format. Colour is used only on a TTY, and `NO_COLOR` is
+  honoured.
+- Exit codes: 1 when blocked, 2 on a usage error, 0 otherwise.
+
 ### 5.6 As built (phase 8)
 
 - **Modules.** `spoor/hops.py` is the network layer: the TCP outcome classifier, blame logic,

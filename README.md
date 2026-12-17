@@ -1,7 +1,6 @@
 # Spoor
 
-<!-- Mascot placeholder: purple pixel-art Gila monster leaving a trail of tracks. -->
-<p align="center"><em>[ mascot: a purple pixel-art Gila monster leaving tracks ]</em></p>
+<p align="center"><em>[ logo: Gila monster mark, coming soon ]</em></p>
 
 > **Spoor** (rhymes with "poor"): the tracks an animal leaves for a hunter to follow.
 >
@@ -116,5 +115,3 @@ safety rules live in [CLAUDE.md](CLAUDE.md).
 
 Apache-2.0. See [LICENSE](LICENSE). Responsible use and vulnerability reporting:
 [SECURITY.md](SECURITY.md).
-
-Brand: LopeSec.

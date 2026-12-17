@@ -52,7 +52,21 @@ def fmt_eta(ts: float | None, now: float | None = None) -> str:
     return f"in {minutes // 60} h {minutes % 60} min"
 
 
+def fmt_duration(start: float | None, end: float | None) -> str:
+    """Human duration between two epoch timestamps, e.g. '1 h 05 min' or '42 s'."""
+    if not start or not end or end < start:
+        return "—"
+    secs = int(end - start)
+    if secs < 60:
+        return f"{secs} s"
+    minutes = secs // 60
+    if minutes < 60:
+        return f"{minutes} min"
+    return f"{minutes // 60} h {minutes % 60:02d} min"
+
+
 templates.env.filters["ts"] = fmt_ts
+templates.env.filters["duration"] = fmt_duration
 templates.env.globals.update(
     banner=SAFETY_BANNER,
     version=__version__,
@@ -84,6 +98,35 @@ def state(request: Request):
 
 
 # ---------------------------------------------------------------------- dashboard
+def dashboard_context(request: Request) -> dict:
+    """Read-only numbers for the dashboard stat row and active-campaign card.
+
+    Shows only what the status API already exposes plus persona and seed, which are visible
+    on the campaigns list too. Nothing here reveals techniques before the answer key.
+    """
+    db = state(request).db
+    status = status_payload(request)
+    targets = db.list_targets()
+    active = None
+    if status["running"]:
+        first = status["running"][0]
+        row = db.get_campaign(first["id"]) or {}
+        active = {
+            **first,
+            "seed": row.get("seed"),
+            "persona": row.get("profile"),
+            "started_ts": row.get("created_at"),
+        }
+    total = db.query_one("SELECT COUNT(*) AS n FROM campaigns") or {"n": 0}
+    stats = {
+        "targets_total": len(targets),
+        "targets_ok": sum(1 for t in targets if t.preflight_status in ("pass", "warn")),
+        "campaign_total": total["n"],
+        "running": len(status["running"]),
+    }
+    return {"status": status, "active": active, "stats": stats, "targets": targets}
+
+
 @router.get("/", response_class=HTMLResponse)
 def dashboard(request: Request):
     s = state(request)
@@ -93,15 +136,14 @@ def dashboard(request: Request):
     return render(
         request,
         "dashboard.html",
-        status=status_payload(request),
         campaigns=s.db.list_campaigns(limit=5),
-        targets=s.db.list_targets(),
+        **dashboard_context(request),
     )
 
 
 @router.get("/partials/status", response_class=HTMLResponse)
 def status_partial(request: Request):
-    return render(request, "_status.html", status=status_payload(request))
+    return render(request, "_status.html", **dashboard_context(request))
 
 
 @router.post("/run")

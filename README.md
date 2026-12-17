@@ -1,7 +1,6 @@
 # Spoor
 
-<!-- Mascot placeholder: purple pixel-art Gila monster leaving a trail of tracks. -->
-<p align="center"><em>[ mascot: a purple pixel-art Gila monster leaving tracks ]</em></p>
+<p align="center"><em>[ logo: Gila monster mark, coming soon ]</em></p>
 
 > **Spoor** (rhymes with "poor"): the tracks an animal leaves for a hunter to follow.
 >

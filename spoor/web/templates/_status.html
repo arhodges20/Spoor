@@ -1,22 +1,61 @@
-<article id="status" hx-get="/partials/status" hx-trigger="every 5s" hx-swap="outerHTML">
-  <header>
-    {% if status.paused %}
-      <span class="pill paused">⏸ Paused</span>
-    {% else %}
-      <span class="pill running">▶ Running (continuous)</span>
-    {% endif %}
-  </header>
-  {% if not status.paused %}
-    <p>Next campaign: <strong>{{ eta(settings.next_campaign_at) }}</strong>
-      <small>(active hours {{ settings.active_start }}:00–{{ settings.active_end }}:00, ~every {{ settings.frequency_min }} min)</small></p>
-  {% endif %}
-  {% if status.running %}
-    {% for c in status.running %}
-      <p><a href="/campaigns/{{ c.id }}">Campaign #{{ c.id }}</a> on {{ c.target }}:
-        {{ c.finished_steps }} / {{ c.total_steps }} steps</p>
-      <progress value="{{ c.finished_steps }}" max="{{ c.total_steps }}"></progress>
-    {% endfor %}
-  {% else %}
-    <p class="muted">No campaign running.</p>
-  {% endif %}
-</article>
+{% import "_macros.html" as ui %}
+{#- Live dashboard panel, polled every 5 s via HTMX (GET /partials/status). Fixed structure so the
+    swap never shifts the layout. -#}
+<section id="status" class="stack" hx-get="/partials/status" hx-trigger="every 5s" hx-swap="outerHTML" aria-live="polite" aria-label="Live status">
+  <div class="stats">
+    <div class="stat">
+      <span class="stat-label">{{ ui.icon("zap") }} State</span>
+      <span class="stat-value">
+        <span class="dot" style="background: var({{ '--warning' if status.paused else '--success' }})" aria-hidden="true"></span>
+        {{ 'Paused' if status.paused else 'Running' }}
+      </span>
+      <span class="stat-meta">{{ 'Manual campaigns only' if status.paused else 'Continuous mode' }}</span>
+    </div>
+    <div class="stat">
+      <span class="stat-label">{{ ui.icon("clock") }} Next campaign</span>
+      <span class="stat-value">{{ '—' if status.paused else eta(settings.next_campaign_at) }}</span>
+      <span class="stat-meta">Active {{ '%02d'|format(settings.active_start) }}:00–{{ '%02d'|format(settings.active_end) }}:00 · ~every {{ settings.frequency_min }} min</span>
+    </div>
+    <div class="stat">
+      <span class="stat-label">{{ ui.icon("targets") }} Targets ready</span>
+      <span class="stat-value">{{ stats.targets_ok }}<span class="faint" style="font-size: var(--fs-md)">/ {{ stats.targets_total }}</span></span>
+      <span class="stat-meta">Passing preflight (✓ or ⚠)</span>
+    </div>
+    <div class="stat">
+      <span class="stat-label">{{ ui.icon("campaigns") }} Campaigns run</span>
+      <span class="stat-value">{{ stats.campaign_total }}</span>
+      <span class="stat-meta">{{ stats.running }} running now</span>
+    </div>
+  </div>
+
+  <div class="card active-card">
+    <div class="card-head">
+      <h2>{{ ui.icon("campaigns") }} Active campaign</h2>
+      {% if active %}<a class="btn btn-secondary btn-sm" href="/campaigns/{{ active.id }}">Open {{ ui.icon("arrow-right") }}</a>{% endif %}
+    </div>
+    <div class="card-body">
+      {% if active %}
+        {% set pct = (100 * active.finished_steps / active.total_steps)|round|int if active.total_steps else 0 %}
+        <div class="row-between">
+          <div class="row"><strong>Campaign #{{ active.id }}</strong> {{ ui.badge("running") }}</div>
+          <span class="mono small">{{ active.finished_steps }} / {{ active.total_steps }} steps · {{ pct }}%</span>
+        </div>
+        <div class="progress lg mt-2" role="progressbar" aria-valuenow="{{ pct }}" aria-valuemin="0" aria-valuemax="100" aria-label="Campaign progress"><span style="width: {{ pct }}%"></span></div>
+        <dl class="active-meta">
+          <div class="kv"><dt>Target</dt><dd>{{ active.target }}</dd></div>
+          <div class="kv"><dt>Persona</dt><dd>{{ active.persona }}</dd></div>
+          <div class="kv"><dt>Seed</dt><dd class="row" style="flex-wrap: nowrap"><span class="mono">{{ active.seed }}</span>{{ ui.copy_button(active.seed, "Copy seed") }}</dd></div>
+          <div class="kv"><dt>Started</dt><dd class="mono small">{{ active.started_ts|ts }}</dd></div>
+        </dl>
+        {% if status.running|length > 1 %}<p class="hint mt-2">+{{ status.running|length - 1 }} more running.</p>{% endif %}
+      {% else %}
+        <div class="empty" style="padding: var(--s-6)">
+          <div class="empty-icon">{{ ui.icon("campaigns") }}</div>
+          <h3>No campaign running</h3>
+          <p>{{ 'Start continuous mode or run a single campaign below.' if status.paused else 'The next campaign starts ' ~ eta(settings.next_campaign_at) ~ '.' }}</p>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+  {% if request.headers.get("hx-request") %}{% with oob=True %}{% include "_run_state.html" %}{% endwith %}{% endif %}
+</section>

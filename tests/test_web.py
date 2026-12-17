@@ -72,7 +72,7 @@ def test_wizard_flow(fresh):
     page = c.get("/wizard?step=3").text
     assert f"/targets/{t.id}/preflight" in page
     pf = c.post(f"/targets/{t.id}/preflight")
-    assert pf.status_code == 200 and "✓" in pf.text
+    assert pf.status_code == 200 and "pf-pass" in pf.text
     assert db.get_target(t.id).preflight_status == "pass"
 
     r = c.post(
@@ -155,7 +155,7 @@ def test_preflight_failure_and_fix_script(fresh):
     c.post("/targets", data={"host": "192.168.56.10", "username": "u", "password": "p"})
     t = app.state.db.list_targets()[0]
     html = c.post(f"/targets/{t.id}/preflight").text
-    assert "✗" in html and "fix-script" in html
+    assert "pf-fail" in html and "fix-script" in html
     script = c.get(f"/targets/{t.id}/fix-script.ps1").text
     assert "$SpoorHost = '192.168.56.2'" in script
     assert "Enable-PSRemoting" in script and "LocalAccountTokenFilterPolicy" in script
@@ -173,7 +173,7 @@ def test_run_now_and_reveal_pages(fresh):
     loc = r.headers["location"]
     assert loc.startswith("/campaigns/")
     page = c.get(loc.split("?")[0]).text
-    assert "Answer key hidden" in page and "seed <code>77</code>" in page
+    assert "Answer key hidden" in page and ">77</code>" in page
     cid = int(loc.split("/")[2].split("?")[0])
     first = db.campaign_steps(cid)[0]
     assert first["command"] not in page  # nothing spoiled before reveal

@@ -1,13 +1,44 @@
-<form method="post" action="{{ action }}">
-  <div class="grid">
-    <label>Host or IP <input name="host" required value="{{ t.host if t else '' }}" placeholder="192.168.56.10"></label>
-    <label>Display name <input name="name" value="{{ t.name if t else '' }}" placeholder="win10-lab"></label>
+{% import "_macros.html" as ui %}
+{#- Target fields. Params: t (Target or None), action, submit, drawer (bool), back (url or None). -#}
+<form method="post" action="{{ action }}" autocomplete="off">
+  <div class="{{ 'drawer-body' if drawer else '' }} stack">
+    <div class="form-grid">
+      <div class="field">
+        <label class="label" for="tf-host-{{ t.id if t else 'new' }}">Host or IP</label>
+        <input class="input mono" id="tf-host-{{ t.id if t else 'new' }}" name="host" {% if drawer %}autofocus{% endif %} required value="{{ t.host if t else '' }}" placeholder="192.168.56.10" spellcheck="false">
+        <span class="hint">Must be inside your scope ({{ settings.scope_cidrs|join(', ') or 'not set' }}).</span>
+      </div>
+      <div class="field">
+        <label class="label" for="tf-name-{{ t.id if t else 'new' }}">Display name <span class="opt">(optional)</span></label>
+        <input class="input" id="tf-name-{{ t.id if t else 'new' }}" name="name" value="{{ t.name if t else '' }}" placeholder="win10-lab">
+      </div>
+    </div>
+    <div class="form-grid">
+      <div class="field">
+        <label class="label" for="tf-user-{{ t.id if t else 'new' }}">Username</label>
+        <input class="input mono" id="tf-user-{{ t.id if t else 'new' }}" name="username" required value="{{ t.username if t else '' }}" placeholder="spoor-svc" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="field">
+        <label class="label" for="tf-domain-{{ t.id if t else 'new' }}">Domain <span class="opt">(optional)</span></label>
+        <input class="input mono" id="tf-domain-{{ t.id if t else 'new' }}" name="domain" value="{{ t.domain if t else '' }}" placeholder="LAB" spellcheck="false">
+      </div>
+    </div>
+    <div class="field">
+      <label class="label" for="tf-pass-{{ t.id if t else 'new' }}">Password</label>
+      <input class="input" id="tf-pass-{{ t.id if t else 'new' }}" name="password" type="password" {% if not t %}required{% endif %} autocomplete="new-password"
+             placeholder="{{ 'Leave blank to keep the current password' if t else 'Lab-only local admin password' }}">
+      <span class="hint">{{ ui.icon("lock") }} Encrypted at rest. Spoor never shows it again.</span>
+    </div>
   </div>
-  <div class="grid">
-    <label>Username <input name="username" required value="{{ t.username if t else '' }}" placeholder="spoor-svc" autocomplete="off"></label>
-    <label>Password <input name="password" type="password" {% if not t %}required{% endif %} autocomplete="new-password"
-           placeholder="{{ 'leave blank to keep current' if t else '' }}"></label>
-    <label>Domain <small>(optional)</small> <input name="domain" value="{{ t.domain if t else '' }}" placeholder="LAB"></label>
+  {% if drawer %}
+  <div class="drawer-foot">
+    <button type="button" class="btn btn-ghost" data-close-dialog>Cancel</button>
+    <button type="submit" class="btn btn-primary">{{ ui.spinner() }}{{ submit }}</button>
   </div>
-  <button type="submit">{{ submit }}</button>
+  {% else %}
+  <div class="form-actions" style="margin-top: var(--s-6)">
+    {% if back %}<a class="btn btn-ghost" href="{{ back }}">{{ ui.icon("chevron-left") }} Back</a>{% endif %}
+    <button type="submit" class="btn btn-primary">{{ ui.spinner() }}{{ submit }} {{ ui.icon("arrow-right", "btn-icon-default") }}</button>
+  </div>
+  {% endif %}
 </form>

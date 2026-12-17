@@ -1,21 +1,41 @@
-<div id="preflight-{{ target.id }}">
-  <p>Preflight: <span class="pill {{ target.preflight_status }}">{{ target.preflight_status }}</span>
-    {% if target.preflight_at %}<small>at {{ target.preflight_at|ts }}</small>{% endif %}</p>
+{% import "_macros.html" as ui %}
+{#- Preflight result panel for one target. Swapped in place by "Run preflight" (HTMX). -#}
+{% set PF_ICON = {"pass": "check-circle", "warn": "alert", "fail": "x-circle", "info": "info", "skip": "minus-circle"} %}
+{% set PF_WORD = {"pass": "Passed", "warn": "Warning", "fail": "Failed", "info": "Info", "skip": "Skipped"} %}
+<div id="preflight-{{ target.id }}" class="pf-panel" aria-live="polite">
+  <div class="pf-summary">
+    <div class="row">
+      {{ ui.badge(target.preflight_status) }}
+      <span class="faint xs">{% if target.preflight_at %}Last checked <span class="mono">{{ target.preflight_at|ts }}</span>{% else %}Never checked{% endif %}</span>
+    </div>
+    <div class="row">
+      {% if target.preflight and target.preflight_status != 'pass' %}
+      <a class="btn btn-primary btn-sm" href="/targets/{{ target.id }}/fix-script.ps1" download>{{ ui.icon("download") }} Download fix script</a>
+      {% endif %}
+      <button type="button" class="btn btn-secondary btn-sm"
+              hx-post="/targets/{{ target.id }}/preflight"
+              hx-target="#preflight-{{ target.id }}" hx-swap="outerHTML" hx-disabled-elt="this">
+        {{ ui.spinner() }}<span class="btn-icon-default">{{ ui.icon("refresh") }}</span> {{ 'Re-run preflight' if target.preflight else 'Run preflight' }}
+      </button>
+    </div>
+  </div>
   {% if target.preflight %}
-  <table class="preflight">
-    <tbody>
+  <ul class="checklist">
     {% for c in target.preflight %}
-      <tr class="pf-{{ c.status }}">
-        <td class="icon">{{ c.icon }}</td>
-        <td>{{ c.name }}</td>
-        <td><small>{{ c.detail }}</small></td>
-        <td><small>{{ c.fix }}</small></td>
-      </tr>
+    <li class="pf-{{ c.status }}">
+      {{ ui.icon(PF_ICON.get(c.status, "info"), "ci", PF_WORD.get(c.status, c.status)) }}
+      <span class="c-name">{{ c.name }}</span>
+      <span class="c-detail">{{ c.detail }}{% if c.fix and c.status in ('fail', 'warn') %}<span class="c-fix">{{ c.fix }}</span>{% endif %}</span>
+    </li>
     {% endfor %}
-    </tbody>
-  </table>
+  </ul>
   {% if target.preflight_status != 'pass' %}
-    <p><a href="/targets/{{ target.id }}/fix-script.ps1" download>Download tailored fix script (Enable-SpoorTarget-{{ target.id }}.ps1)</a></p>
+  <p class="hint mt-2">The fix script is tailored to the failures above. Run it on the target as Administrator, then re-run preflight. Warnings are OK to proceed with.</p>
   {% endif %}
+  {% else %}
+  <p class="hint">Checks scope, WinRM and WMI reachability, credentials, admin rights, and logging (Script Block, command line, Sysmon, Defender). Takes up to a minute.</p>
+  {% endif %}
+  {% if request.headers.get("hx-request") %}
+  <span id="pf-badge-{{ target.id }}" hx-swap-oob="true">{{ ui.badge(target.preflight_status) }}</span>
   {% endif %}
 </div>

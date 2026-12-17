@@ -1,4 +1,6 @@
-{#- Campaign rows. Expects `campaigns`; `filterable` adds data attributes for the filter bar. -#}
+{#- Campaign rows. Expects `campaigns`; `filterable` adds the filter bar's empty row;
+    `compact` (Dashboard) keeps the empty state short because the Get started card leads. -#}
+{% if campaigns %}
 <div class="table-wrap">
 <table class="table">
   <thead>
@@ -24,11 +26,20 @@
   </tbody>
 </table>
 </div>
-{% if not campaigns %}
+{% elif compact %}
+<div class="empty" style="padding: var(--s-6)">
+  <p>No campaigns yet. Each run and its answer key will show up here.</p>
+</div>
+{% else %}
 <div class="empty">
   <div class="empty-icon">{{ ui.icon("campaigns") }}</div>
   <h3>No campaigns yet</h3>
-  <p>Run one from the dashboard. Each campaign gets a seed you can replay later.</p>
-  <a class="btn btn-primary" href="/">{{ ui.icon("zap") }} Go to dashboard</a>
+  {% if setup and not setup.can_run %}
+  <p>{{ setup.blocker }} Each campaign then gets a seed you can replay later.</p>
+  <a class="btn btn-primary" href="{{ setup.next_step.href }}">{{ setup.next_step.action }} {{ ui.icon("arrow-right") }}</a>
+  {% else %}
+  <p>Run one now. Each campaign gets a seed you can replay later.</p>
+  <a class="btn btn-primary" href="/#run-now">{{ ui.icon("zap") }} Run your first campaign</a>
+  {% endif %}
 </div>
 {% endif %}

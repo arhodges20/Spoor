@@ -5,7 +5,7 @@ thread, a SQLite database on the `/data` volume, and two remote-execution channe
 
 ```
                          ┌──────────────────────── spoor container ────────────────────────┐
- browser ── Basic auth ─▶│ web/routes.py (HTML+HTMX)   web/api.py (JSON)                   │
+ browser ── session ────▶│ web/routes.py (HTML+HTMX)   web/api.py (JSON)                   │
                          │        │                         │                              │
                          │        ▼                         ▼                              │
                          │   db.py (SQLite: settings, targets, campaigns, steps, sink_hits)│
@@ -82,7 +82,7 @@ telemetry, shown as *attempted/blocked*, not a Spoor failure.
 | Safe defaults | `db.DEFAULT_SETTINGS` (`paused=True`, `allow_system_changes=False`, syslog off) |
 | Cleanup guaranteed | Library requires `cleanup` when `modifies_system`; scheduler retries cleanup and runs it while paused; same channel as the change |
 | Secrets | `crypto.Vault`, `crypto.Secret`, `Target.password_enc` excluded from `repr`; key file mode 0600 |
-| UI auth | `web/auth.py`: Basic auth with constant-time compare; cross-origin POSTs refused |
+| UI auth | `web/session.py`: sign-in page, signed HttpOnly SameSite=Strict cookie (12 h, key derived from the data-volume key), revoked on sign-out, 5 failures/min/IP; `web/auth.py`: constant-time compare, HTTP Basic for `/api/*`, cross-origin POSTs refused |
 
 ## Threading model
 

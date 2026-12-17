@@ -6,12 +6,13 @@ for running preflight without a full page reload. Every route requires admin aut
 
 from __future__ import annotations
 
+import logging
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
@@ -21,9 +22,19 @@ from ..library import CHANNELS, PHASES
 from ..preflight import fix_script, run_preflight
 from ..scope import ScopeError, check_host, parse_allowlist
 from .api import status_payload
-from .auth import require_admin
+from .auth import check_same_origin, credentials_ok
+from .onboarding import SetupState, setup_state
+from .session import (
+    clear_session,
+    current_session,
+    require_session,
+    safe_next,
+    set_session_cookie,
+)
 
-router = APIRouter(dependencies=[Depends(require_admin)], include_in_schema=False)
+# Every UI page needs a signed-in session; /login and /logout are the only public pages.
+router = APIRouter(dependencies=[Depends(require_session)], include_in_schema=False)
+public = APIRouter(include_in_schema=False)
 templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
 
 DIFFICULTY = {1: "Easy (loud)", 2: "Medium", 3: "Hard (quiet)"}
@@ -78,13 +89,16 @@ templates.env.globals.update(
 )
 
 
-def render(request: Request, name: str, **ctx) -> HTMLResponse:
+log = logging.getLogger(__name__)
+
+
+def render(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLResponse:
     ctx.setdefault("ok", request.query_params.get("ok"))
     ctx.setdefault("err", request.query_params.get("err"))
     ctx["settings"] = ctx.get("settings") or request.app.state.db.get_settings()
     ctx["now"] = request.app.state.clock()
     ctx["eta"] = lambda ts: fmt_eta(ts, ctx["now"])
-    return templates.TemplateResponse(request, name, ctx)
+    return templates.TemplateResponse(request, name, ctx, status_code=status_code)
 
 
 def redirect(path: str, **params) -> RedirectResponse:
@@ -95,6 +109,63 @@ def redirect(path: str, **params) -> RedirectResponse:
 
 def state(request: Request):
     return request.app.state
+
+
+def setup(request: Request) -> SetupState:
+    """Get-started checklist and the reason (if any) no campaign can run yet."""
+    s = state(request)
+    return setup_state(s.db, s.scheduler, s.db.get_settings())
+
+
+# ---------------------------------------------------------------------- sign in / out
+@public.get("/login", response_class=HTMLResponse)
+def login_page(request: Request, next: str = "/"):  # noqa: A002 - the query parameter's name
+    if current_session(request):
+        return redirect(safe_next(next))
+    return render(request, "login.html", next=safe_next(next), username="", login_error=None)
+
+
+@public.post("/login")
+def login_submit(
+    request: Request,
+    username: str = Form(""),
+    password: str = Form(""),
+    next: str = Form("/"),  # noqa: A002 - the form field's name
+):
+    check_same_origin(request)  # no logging in from another site's form (login CSRF)
+    s = state(request)
+    now = s.clock()
+    ip = request.client.host if request.client else "unknown"
+    target = safe_next(next)
+
+    def again(status_code: int, message: str) -> HTMLResponse:
+        return render(
+            request,
+            "login.html",
+            status_code=status_code,
+            next=target,
+            username=username,
+            login_error=message,
+        )
+
+    if s.sessions.rate_limited(ip, now):
+        return again(429, "Too many failed sign-ins. Wait a minute, then try again.")
+    if not credentials_ok(request, username, password):
+        s.sessions.record_failure(ip, now)
+        log.warning("failed sign-in from %s", ip)  # never the username or password
+        return again(401, "Wrong username or password.")
+    s.sessions.clear_failures(ip)
+    response = RedirectResponse(target, status_code=303)
+    set_session_cookie(request, response, username)
+    return response
+
+
+@public.post("/logout")
+def logout(request: Request):
+    check_same_origin(request)
+    response = redirect("/login", ok="Signed out.")
+    clear_session(request, response)
+    return response
 
 
 # ---------------------------------------------------------------------- dashboard
@@ -124,15 +195,19 @@ def dashboard_context(request: Request) -> dict:
         "campaign_total": total["n"],
         "running": len(status["running"]),
     }
-    return {"status": status, "active": active, "stats": stats, "targets": targets}
+    return {
+        "status": status,
+        "active": active,
+        "stats": stats,
+        "targets": targets,
+        "setup": setup(request),
+    }
 
 
 @router.get("/", response_class=HTMLResponse)
 def dashboard(request: Request):
+    # Always the landing page. Setup is guided by the "Get started" card, never forced.
     s = state(request)
-    settings = s.db.get_settings()
-    if not settings["wizard_done"]:
-        return redirect("/wizard")
     return render(
         request,
         "dashboard.html",
@@ -156,6 +231,9 @@ async def run_now(request: Request):
         target_id = int(target_text) if target_text else None
     except ValueError:
         return redirect("/", err="Seed must be a whole number.")
+    blocker = setup(request).blocker  # the UI disables the button too; never rely on that alone
+    if blocker:
+        return redirect("/", err=f"Can't run a campaign yet. {blocker}")
     try:
         cid = state(request).scheduler.create_campaign(seed=seed, target_id=target_id)
     except ValueError as exc:
@@ -166,6 +244,9 @@ async def run_now(request: Request):
 
 @router.post("/start")
 def start(request: Request):
+    blocker = setup(request).blocker
+    if blocker:
+        return redirect("/", err=f"Can't start continuous mode yet. {blocker}")
     state(request).scheduler.start_continuous()
     return redirect("/", ok="Continuous mode started.")
 
@@ -184,19 +265,32 @@ def kill(request: Request):
     )
 
 
+@router.post("/onboarding/dismiss")
+def onboarding_dismiss(request: Request):
+    if not setup(request).complete:
+        return redirect("/", err="Finish the Get started checklist first.")
+    state(request).db.update_settings(onboarding_dismissed=True)
+    return redirect("/")
+
+
 # ---------------------------------------------------------------------- wizard
+# Optional guided setup. Every step can be skipped; the Dashboard checklist tracks progress.
 @router.get("/wizard", response_class=HTMLResponse)
-def wizard(request: Request, step: int = 1):
+def wizard(request: Request, step: int = 1, target: int | None = None):
     s = state(request)
     targets = s.db.list_targets()
     step = max(1, min(step, len(WIZARD_STEPS)))
+    # Pre-fill from existing data: the chosen target, else the newest one.
+    chosen = next((t for t in targets if t.id == target), targets[-1] if targets else None)
     return render(
         request,
         "wizard.html",
         step=step,
         steps=WIZARD_STEPS,
-        target=targets[-1] if targets else None,
+        targets=targets,
+        target=chosen,
         advertise_host=s.config.advertise_host,
+        setup=setup(request),
     )
 
 
@@ -229,14 +323,22 @@ async def wizard_settings(request: Request):
 
 @router.post("/wizard/finish")
 def wizard_finish(request: Request):
-    state(request).db.update_settings(wizard_done=True)  # stays paused (safe default)
-    return redirect("/", ok="Setup complete. Spoor is paused: press Start or Run campaign now.")
+    # Sets no flag: the Dashboard checklist shows whatever is still left. Spoor stays paused.
+    if setup(request).blocker:
+        return redirect("/", ok="Guided setup closed. The Get started card shows what's left.")
+    return redirect("/", ok="You're set up. Spoor is paused: press Start or Run campaign now.")
 
 
 # ---------------------------------------------------------------------- targets
 @router.get("/targets", response_class=HTMLResponse)
 def targets_page(request: Request):
-    return render(request, "targets.html", targets=state(request).db.list_targets(), edit=None)
+    return render(
+        request,
+        "targets.html",
+        targets=state(request).db.list_targets(),
+        edit=None,
+        setup=setup(request),
+    )
 
 
 @router.get("/targets/{target_id}/edit", response_class=HTMLResponse)
@@ -245,7 +347,9 @@ def target_edit_page(request: Request, target_id: int):
     t = s.db.get_target(target_id)
     if t is None:
         raise HTTPException(status_code=404)
-    return render(request, "targets.html", targets=s.db.list_targets(), edit=t)
+    return render(
+        request, "targets.html", targets=s.db.list_targets(), edit=t, setup=setup(request)
+    )
 
 
 @router.post("/targets")
@@ -339,7 +443,12 @@ async def settings_save(request: Request):
 # ---------------------------------------------------------------------- campaigns
 @router.get("/campaigns", response_class=HTMLResponse)
 def campaigns_page(request: Request):
-    return render(request, "campaigns.html", campaigns=state(request).db.list_campaigns())
+    return render(
+        request,
+        "campaigns.html",
+        campaigns=state(request).db.list_campaigns(),
+        setup=setup(request),
+    )
 
 
 @router.get("/campaigns/{campaign_id}", response_class=HTMLResponse)

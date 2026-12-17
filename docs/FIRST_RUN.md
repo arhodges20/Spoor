@@ -66,9 +66,11 @@ The container should show `(healthy)` within ~30 seconds. If it exits, run
 `docker compose logs` — a missing `SPOOR_ADMIN_PASSWORD` or `SPOOR_ADVERTISE_HOST` is reported
 there.
 
-### 3. Complete the wizard
+### 3. Define scope and add the target
 
-Browse to `http://192.168.56.2:8000` and log in as `admin`.
+Browse to `http://192.168.56.2:8000` and sign in as `admin`. You land on the Dashboard, whose
+**Get started** card lists what's left. Follow it, or press **Guided setup** for the same steps
+as a wizard (every step can be skipped and revisited).
 
 1. **Scope**: your lab CIDR, e.g. `192.168.56.0/24`. (Public ranges are refused.)
 2. **Target**: host `192.168.56.10`, username `spoor-svc`, its password, domain blank for a
@@ -82,7 +84,7 @@ are no ✗. **⚠ is OK** (for example "Sysmon not installed"), but each ⚠ is 
 
 ### 5. Choose first-test settings
 
-On the wizard's settings step (or **Settings** later):
+In **Settings → Campaign content** (or the guided setup's settings step):
 
 | Setting | Value |
 |---|---|

@@ -1,6 +1,11 @@
 # Spoor
 
-<p align="center"><em>[ logo: Gila monster mark, coming soon ]</em></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/spoor-lockup-transparent.png">
+    <img src="assets/brand/spoor-lockup.png" width="480" alt="Spoor: a Gila monster lizard beside the Spoor wordmark">
+  </picture>
+</p>
 
 > **Spoor** (rhymes with "poor"): the tracks an animal leaves for a hunter to follow.
 >
@@ -29,8 +34,8 @@ Spoor never collects logs and installs nothing on targets.
   See [docs/TECHNIQUES.md](docs/TECHNIQUES.md).
 - **Hidden answer key**: an ATT&CK-mapped timeline with commands as run, channel, account and
   result. Reveal when ready; export JSON; optional syslog forward.
-- **Setup wizard + per-host preflight** that tells you exactly what's wrong and generates a
-  tailored fix script.
+- **Get started checklist + optional guided setup**, and per-host preflight that tells you
+  exactly what's wrong and generates a tailored fix script.
 - **Kill switch**: pause everything, abort pending steps, clean up now.
 
 ## Safety model
@@ -69,8 +74,9 @@ On the Windows target, in an elevated PowerShell:
 .\scripts\Enable-SpoorTarget.ps1 -SpoorHost <docker-host-ip> -CreateUser spoor-svc -EnableLogging
 ```
 
-Browse to `http://<docker-host>:8000`, log in as `admin`, and follow the wizard
-(scope, target, preflight, settings). Then press **Run campaign now**.
+Browse to `http://<docker-host>:8000` and sign in as `admin` with your
+`SPOOR_ADMIN_PASSWORD`. The Dashboard's **Get started** card walks you through scope, a target
+and preflight (or open **Guided setup** for a step-by-step wizard). Then press **Run campaign now**.
 
 The full walkthrough, including what to hunt for and how to verify cleanup, is in
 **[docs/FIRST_RUN.md](docs/FIRST_RUN.md)**.

@@ -26,7 +26,9 @@ from .scheduler import Scheduler
 from .scope import Resolver
 from .sink import build_router as build_sink_router
 from .web.api import router as api_router
+from .web.routes import public as public_router
 from .web.routes import router as web_router
+from .web.session import LoginRequired, SessionStore, derive_session_key, login_redirect
 
 log = logging.getLogger("spoor")
 WEB_DIR = Path(__file__).parent / "web"
@@ -41,7 +43,8 @@ def create_app(
     db: Database | None = None,
 ) -> FastAPI:
     config = config or load_config()
-    vault = Vault(load_or_create_key(config.data_dir, config.secret_key))
+    secret_key = load_or_create_key(config.data_dir, config.secret_key)
+    vault = Vault(secret_key)
     db = db or Database(config.db_path, vault)
     library = get_library()  # validates the YAML; an unsafe library stops startup here
     scheduler = Scheduler(
@@ -76,6 +79,10 @@ def create_app(
     app.state.scheduler = scheduler
     app.state.clock = clock
     app.state.resolver = resolver
+    # Sign-in sessions: the cookie-signing key is derived from the data-volume key.
+    app.state.session_key = derive_session_key(secret_key)
+    app.state.sessions = SessionStore()
+    app.add_exception_handler(LoginRequired, login_redirect)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict:
@@ -84,6 +91,7 @@ def create_app(
 
     app.include_router(build_sink_router())
     app.include_router(api_router)
+    app.include_router(public_router)
     app.include_router(web_router)
     app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
     return app

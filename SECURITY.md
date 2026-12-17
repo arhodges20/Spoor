@@ -19,8 +19,10 @@ network that is monitored by someone other than you, and snapshot lab VMs before
 
 Protect the Spoor host: it stores (encrypted) admin credentials for your lab machines. Keep the
 data volume and `SPOOR_SECRET_KEY` private, use a strong `SPOOR_ADMIN_PASSWORD`, and don't expose
-port 8000 outside the lab. The UI uses HTTP Basic auth over plain HTTP; put it behind a TLS
-reverse proxy if your lab network isn't trusted.
+port 8000 outside the lab. The UI signs in with a session cookie (HttpOnly, SameSite=Strict,
+12 hours, signed with a key derived from the data-volume key). Scripts use HTTP Basic auth on
+`/api/*`. Failed sign-ins (page or API) are limited to 5 per minute per IP. Both travel over
+plain HTTP, so put Spoor behind a TLS reverse proxy if your lab network isn't trusted.
 
 ## Reporting a vulnerability
 

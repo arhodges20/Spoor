@@ -47,8 +47,9 @@ Docker host has a firewall (Docker Desktop on Windows always does), it must allo
    installer is saved to a file and run (not piped into `Invoke-Expression`), so you can read it
    first, and a non-elevated run fails cleanly instead of half-installing. It deletes itself
    afterwards.
-3. The page shows **Waiting for check-in…** and flips to **Agent connected** (hostname, address,
-   run-as account, last check-in) once the agent enrolls. Then run a campaign.
+3. **Agent enrolled** means the token was consumed. **Agent connected** requires a first
+   report and recent contact. If the installer fails, review the
+   [partial installation checklist](FIRST_RUN.md#if-setup-stops-after-enrollment).
 
 If the token expires or is used up, open the target's agent page (Targets → ⋯ → **Install agent**) and press **New install
 command**; the old token stops working.

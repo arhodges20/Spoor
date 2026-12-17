@@ -206,7 +206,7 @@ def dashboard_context(request: Request) -> dict:
     total = db.query_one("SELECT COUNT(*) AS n FROM campaigns") or {"n": 0}
     stats = {
         "targets_total": len(targets),
-        "targets_ok": sum(1 for t in targets if t.preflight_status in ("pass", "warn")),
+        "targets_ok": len(state(request).scheduler.eligible_targets(db.get_settings())),
         "campaign_total": total["n"],
         "running": len(status["running"]),
     }
@@ -304,7 +304,7 @@ def wizard(request: Request, step: int = 1, target: int | None = None):
         steps=WIZARD_STEPS,
         targets=targets,
         target=chosen,
-        agents=agent_states(request, [chosen]) if chosen and step == 3 else {},
+        agents=agent_states(request, targets),
         advertise_host=s.config.advertise_host,
         setup=setup(request),
     )

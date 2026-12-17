@@ -62,6 +62,8 @@ def run_blocker(db: Database, scheduler: Scheduler, settings: dict) -> str | Non
         return "Define your scope, then add a target and pass preflight first."
     if not targets:
         return "Add a target and pass preflight first."
+    if any(t.is_agent and not scheduler.agent_ready(t.id, settings) for t in targets):
+        return "No eligible target. Check agent status and preflight on the Targets page."
     if not any(t.preflight_status in ELIGIBLE_PREFLIGHT for t in targets):
         return "No target has passed preflight yet. Run preflight on the Targets page first."
     return "No target that passed preflight is inside the current scope. Check Settings → Safety."
@@ -91,7 +93,11 @@ def setup_state(db: Database, scheduler: Scheduler, settings: dict) -> SetupStat
             key="preflight",
             title="Pass preflight on a target",
             hint="Passing (✓) or warnings (⚠) are both fine.",
-            done=any(t.preflight_status in ELIGIBLE_PREFLIGHT for t in targets),
+            done=any(
+                t.preflight_status in ELIGIBLE_PREFLIGHT
+                and (not t.is_agent or scheduler.agent_ready(t.id, settings))
+                for t in targets
+            ),
             href="/targets",
             action="Run preflight",
         ),

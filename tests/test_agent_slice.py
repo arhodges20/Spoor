@@ -73,8 +73,8 @@ def test_enroll_from_the_target_itself(admin, lab_app, clock):
     assert record.source_verified == 1 and record.ip == TARGET_IP
     assert db.agent_secret(record) == agent.secret  # what the agent got is what Spoor keeps
     t = db.get_target(tid)
-    assert t.preflight_status == "pass"
-    assert lab_app.state.scheduler.eligible_targets(db.get_settings())[0].id == tid
+    assert t.preflight_status == "unknown"
+    assert lab_app.state.scheduler.eligible_targets(db.get_settings()) == []
     status_page = admin.get(f"/targets/{tid}/agent/status").text
     assert "Agent enrolled" in status_page and "Agent connected" not in status_page
     assert 'hx-trigger="every 3s"' in status_page
@@ -157,6 +157,7 @@ def test_campaign_runs_end_to_end_through_the_agent(admin, lab_app, clock):
     db, sched = lab_app.state.db, lab_app.state.scheduler
     db.update_settings(paused=False, allow_system_changes=True, linger_min=1)
     tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
     cid = sched.create_campaign(seed=1234, target_id=tid)
     steps = db.campaign_steps(cid)
     assert steps and all(s["channel"] == AGENT_CHANNEL for s in steps)
@@ -193,6 +194,7 @@ def test_paused_agent_gets_cleanup_only(admin, lab_app, clock):
         paused=False, allow_system_changes=True, tactics=["persistence"], noise=0, linger_min=1
     )
     tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
     cid = sched.create_campaign(seed=1, target_id=tid)
     db.update_settings(paused=True)
     clock.advance(3 * 3600)  # everything is due
@@ -209,6 +211,7 @@ def test_kill_switch_aborts_attacks_and_runs_cleanup_through_the_agent(admin, la
         paused=False, allow_system_changes=True, tactics=["persistence"], noise=0, linger_min=30
     )
     tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
     cid = sched.create_campaign(seed=1, target_id=tid)
     first = db.campaign_steps(cid)[0]
     clock.advance(first["offset_s"] + 1)
@@ -228,6 +231,7 @@ def test_server_refuses_to_ship_a_tampered_command(admin, lab_app, clock):
     db, sched = lab_app.state.db, lab_app.state.scheduler
     db.update_settings(paused=False, noise=0)
     tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
     cid = sched.create_campaign(seed=7, target_id=tid)
     first = db.campaign_steps(cid)[0]
     db.execute("UPDATE steps SET command = command || ' & calc.exe' WHERE id=?", (first["id"],))
@@ -244,6 +248,7 @@ def test_agent_refuses_a_tampered_command_even_if_the_server_sends_it(
     db, sched = lab_app.state.db, lab_app.state.scheduler
     db.update_settings(paused=False, noise=0)
     tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
     cid = sched.create_campaign(seed=7, target_id=tid)
     first = db.campaign_steps(cid)[0]
     db.execute("UPDATE steps SET command = command || ' & calc.exe' WHERE id=?", (first["id"],))
@@ -274,6 +279,7 @@ def test_manual_campaign_started_while_paused_reaches_the_agent(admin, lab_app, 
     db.update_settings(allow_system_changes=True, tactics=["persistence"], noise=0, linger_min=1)
     assert db.get_settings()["paused"]
     tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
     cid = sched.create_campaign(seed=1, target_id=tid)
     clock.advance(3 * 3600)
     agent.poll_until_idle()
@@ -283,6 +289,13 @@ def test_manual_campaign_started_while_paused_reaches_the_agent(admin, lab_app, 
 
 def test_incomplete_install_never_reports_connected(admin, lab_app, clock):
     tid, _ = enrolled_agent(lab_app, admin, clock)
+    db = lab_app.state.db
+    scheduler = lab_app.state.scheduler
+    # Simulate an enrollment-only pass saved by an older server.
+    db.set_preflight(tid, "pass", [], clock())
+    assert scheduler.eligible_targets(db.get_settings()) == []
+    admin.post(f"/targets/{tid}/preflight")
+    assert db.get_target(tid).preflight_status == "unknown"
     for path in ("/targets", f"/wizard?step=3&target={tid}", f"/targets/{tid}/agent"):
         page = admin.get(path).text
         assert "Installation is unconfirmed" in page
@@ -316,3 +329,20 @@ def test_stale_warning_is_marked_as_cached(admin, lab_app, clock):
     clock.advance(256)
     page = admin.get("/targets").text
     assert "Agent is stale" in page and "<details><summary>View cached diagnostics" in page
+
+
+def test_dashboard_requires_first_report_and_recent_contact(admin, lab_app, clock):
+    tid, agent = enrolled_agent(lab_app, admin, clock)
+    lab_app.state.db.set_preflight(tid, "pass", [], clock())
+
+    def assert_ready(expected):
+        context = admin.get("/partials/status").context
+        assert context["stats"]["targets_ok"] == int(expected)
+        step = next(s for s in context["setup"].steps if s.key == "preflight")
+        assert step.done is expected
+
+    assert_ready(False)
+    agent.checkin()
+    assert_ready(True)
+    clock.advance(256)
+    assert_ready(False)

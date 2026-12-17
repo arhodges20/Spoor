@@ -62,7 +62,8 @@ def test_settings_page_has_the_agents_section(admin):
 def test_hunting_tips_follow_the_campaign_mode(admin, lab_app, clock):
     db, sched = lab_app.state.db, lab_app.state.scheduler
     db.update_settings(tactics=["discovery"], noise=0)
-    tid, _ = enrolled_agent(lab_app, admin, clock)
+    tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
     agent_page = admin.get(f"/campaigns/{sched.create_campaign(seed=4, target_id=tid)}").text
     assert "agent.ps1" in agent_page and "wsmprovhost.exe" not in agent_page
 

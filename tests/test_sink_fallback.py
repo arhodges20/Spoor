@@ -151,6 +151,7 @@ def test_bad_fallbacks_are_rejected(raws, problem):
 def test_unreachable_target_campaign_runs_through_the_agent_with_notes(admin, lab_app, clock):
     db, sched = lab_app.state.db, lab_app.state.scheduler
     tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
     db.set_sink_reachable(tid, False)
     db.update_settings(paused=False, allow_system_changes=True, noise=0.6,
                        tactics=["command-and-control", "exfiltration", "execution"])  # fmt: skip

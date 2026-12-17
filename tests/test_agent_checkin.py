@@ -70,6 +70,7 @@ def test_checkin_keeps_the_agent_fresh_for_campaigns(admin, lab_app, clock):
     db, sched = lab_app.state.db, lab_app.state.scheduler
     db.update_settings(paused=False)
     tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
     settings = db.get_settings()
     assert [t.id for t in sched.eligible_targets(settings)] == [tid]
     clock.advance(20 * 3 + 1)  # three slowest polls missed
@@ -94,6 +95,7 @@ def campaign_due(lab_app, clock, tid):
 def test_steps_are_held_while_the_agent_reports_another_address(admin, lab_app, clock):
     db, sched = lab_app.state.db, lab_app.state.scheduler
     tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
     cid = campaign_due(lab_app, clock, tid)
 
     agent.checkin(ip="192.168.56.99")  # in scope, but not this target's address (DHCP moved it)
@@ -116,6 +118,7 @@ def test_steps_are_held_while_the_agent_reports_another_address(admin, lab_app, 
 def test_an_out_of_scope_address_holds_steps_too(admin, lab_app, clock):
     db = lab_app.state.db
     tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
     campaign_due(lab_app, clock, tid)
     agent.checkin(ip="8.8.8.8")
     assert "scope guard" in checks_by_id(db, tid)["agent_ip"]["detail"]
@@ -126,6 +129,7 @@ def test_an_out_of_scope_address_holds_steps_too(admin, lab_app, clock):
 def test_narrowing_the_scope_holds_steps_before_the_next_checkin(admin, lab_app, clock):
     db = lab_app.state.db
     tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
     cid = campaign_due(lab_app, clock, tid)
     db.update_settings(scope_cidrs=["10.0.0.0/8"])
     status, data, _ = agent.signed("/agent/v1/poll", {})
@@ -177,6 +181,7 @@ def test_repeated_bad_signatures_are_throttled(admin, lab_app, clock):
 def test_results_only_for_this_agents_steps(admin, lab_app, clock):
     db = lab_app.state.db
     tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
     cid = campaign_due(lab_app, clock, tid)
     # Another target's agent can't report on this target's steps.
     other_tid = db.add_agent_target(name="win11-2", host="192.168.56.12", now=clock())
@@ -199,6 +204,7 @@ def test_results_only_for_this_agents_steps(admin, lab_app, clock):
 def test_unknown_outcome_counts_as_a_failure(admin, lab_app, clock):
     db = lab_app.state.db
     tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
     campaign_due(lab_app, clock, tid)
     status, data, _ = agent.signed("/agent/v1/poll", {})
     task = data["tasks"][0]

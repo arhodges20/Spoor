@@ -67,9 +67,20 @@
     <div class="empty">
       <div class="empty-icon">{{ ui.icon("targets") }}</div>
       <h3>No targets yet</h3>
+      {% if not settings.scope_cidrs %}
+      <p>First tell Spoor which lab subnets it may touch. A target must be inside that scope.</p>
+      <div class="row" style="justify-content: center">
+        <a class="btn btn-primary" href="/settings#safety">{{ ui.icon("shield") }} Set scope</a>
+        <a class="btn btn-ghost" href="/wizard">Guided setup</a>
+      </div>
+      {% else %}
       <p>Add a Windows lab VM with a lab-only local admin account. Run
         <code>scripts/Enable-SpoorTarget.ps1</code> on it first.</p>
-      <button type="button" class="btn btn-primary" data-open-dialog="add-target">{{ ui.icon("plus") }} Add target</button>
+      <div class="row" style="justify-content: center">
+        <button type="button" class="btn btn-primary" data-open-dialog="add-target">{{ ui.icon("plus") }} Add target</button>
+        <a class="btn btn-ghost" href="/wizard?step=2">Guided setup</a>
+      </div>
+      {% endif %}
     </div>
   {% endif %}
   </section>

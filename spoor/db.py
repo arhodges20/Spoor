@@ -107,7 +107,8 @@ CREATE TABLE IF NOT EXISTS sink_hits (
 DEFAULT_SETTINGS: dict[str, Any] = {
     "paused": True,
     "allow_system_changes": False,
-    "wizard_done": False,
+    # The Dashboard "Get started" card stays until setup is complete and the user dismisses it.
+    "onboarding_dismissed": False,
     "scope_cidrs": [],
     "tactics": list(PHASES),
     "channels": list(CHANNELS),
@@ -195,7 +196,13 @@ class Database:
 
     # ------------------------------------------------------------------ settings
     def get_settings(self) -> dict[str, Any]:
-        stored = {r["key"]: json.loads(r["value"]) for r in self.query("SELECT * FROM settings")}
+        # Keys no longer in DEFAULT_SETTINGS (e.g. the old `wizard_done` gate) are ignored, so
+        # databases from earlier versions keep working without a migration.
+        stored = {
+            r["key"]: json.loads(r["value"])
+            for r in self.query("SELECT * FROM settings")
+            if r["key"] in DEFAULT_SETTINGS
+        }
         return {**DEFAULT_SETTINGS, **stored}
 
     def update_settings(self, **values: Any) -> dict[str, Any]:

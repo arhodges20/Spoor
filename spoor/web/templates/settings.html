@@ -4,6 +4,9 @@
 {% block title %}Settings{% endblock %}
 {% block crumbs %}<span>Settings</span>{% endblock %}
 {% block heading %}Settings{% endblock %}
+{% block actions %}
+  <a class="btn btn-secondary" href="/wizard">{{ ui.icon("layers") }} Guided setup</a>
+{% endblock %}
 {% block content %}
 <form method="post" action="/settings" class="card" data-dirty-track id="settings-form">
   <div class="card-body" style="padding: var(--s-8)">
@@ -51,7 +54,7 @@
     </div>
   </section>
 
-  <section class="settings-section" id="safety" aria-labelledby="sec-safety">
+  <section class="settings-section" id="safety" data-hash-focus aria-labelledby="sec-safety">
     <div>
       <h2 class="sec-title" id="sec-safety">{{ ui.icon("shield") }} Safety</h2>
       <p class="sec-desc">Spoor only touches private addresses inside this allowlist. It is checked when a target

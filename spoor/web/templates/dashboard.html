@@ -6,39 +6,55 @@
 {% block heading %}Dashboard{% endblock %}
 {% block actions %}
   {% if settings.paused %}
-  <form method="post" action="/start"><button type="submit" class="btn btn-primary">{{ ui.spinner() }}<span class="btn-icon-default">{{ ui.icon("play") }}</span> Start continuous mode</button></form>
+  <form method="post" action="/start">
+    {% if setup.can_run %}
+    <button type="submit" class="btn btn-primary">{{ ui.spinner() }}<span class="btn-icon-default">{{ ui.icon("play") }}</span> Start continuous mode</button>
+    {% else %}
+    <span class="tip-wrap" tabindex="0" data-tip="{{ setup.blocker }}" aria-describedby="start-reason">
+      <button type="submit" class="btn btn-primary" disabled>{{ ui.icon("play") }} Start continuous mode</button>
+    </span>
+    <span id="start-reason" class="sr-only">{{ setup.blocker }}</span>
+    {% endif %}
+  </form>
   {% else %}
   <form method="post" action="/pause"><button type="submit" class="btn btn-secondary">{{ ui.spinner() }}<span class="btn-icon-default">{{ ui.icon("pause") }}</span> Pause</button></form>
   {% endif %}
 {% endblock %}
 {% block content %}
 <div class="stack">
+  {% if not settings.onboarding_dismissed %}{% include "_get_started.html" %}{% endif %}
   {% include "_status.html" %}
 
   <div class="grid-dash">
-    <section class="card" aria-labelledby="run-now">
+    <section class="card" id="run-now" data-hash-focus aria-labelledby="run-now-title">
       <div class="card-head">
-        <div><h2 id="run-now">{{ ui.icon("zap") }} Run campaign now</h2>
+        <div><h2 id="run-now-title">{{ ui.icon("zap") }} Run campaign now</h2>
           <div class="card-sub">One campaign, starting within seconds. Works while paused.</div></div>
       </div>
       <form method="post" action="/run" class="card-body">
         <div class="{{ 'form-grid' if targets|length > 1 else '' }}">
           <div class="field">
             <label class="label" for="seed">Seed <span class="opt">(optional)</span> {{ ui.tip("Reuse a seed with the same settings to replay a campaign exactly.") }}</label>
-            <input class="input mono" type="number" id="seed" name="seed" min="0" placeholder="random" inputmode="numeric">
+            <input class="input mono" type="number" id="seed" name="seed" min="0" placeholder="random" inputmode="numeric" {% if not setup.can_run %}disabled{% endif %}>
           </div>
           {% if targets|length > 1 %}
           <div class="field">
             <label class="label" for="target_id">Target</label>
-            <select class="select" id="target_id" name="target_id">
+            <select class="select" id="target_id" name="target_id" {% if not setup.can_run %}disabled{% endif %}>
               <option value="">Random eligible target</option>
               {% for t in targets %}<option value="{{ t.id }}">{{ t.name }} ({{ t.host }})</option>{% endfor %}
             </select>
           </div>
           {% endif %}
         </div>
+        {% if not setup.can_run %}
+        <div class="callout info mt-4" id="run-reason">{{ ui.icon("info") }}
+          <div><strong>Not ready yet</strong> {{ setup.blocker }}
+            <a href="{{ setup.next_step.href }}">{{ setup.next_step.action }} →</a></div>
+        </div>
+        {% endif %}
         <div class="form-actions" style="margin-top: var(--s-4)">
-          <button type="submit" class="btn btn-primary">{{ ui.spinner() }}<span class="btn-icon-default">{{ ui.icon("zap") }}</span> Run campaign now</button>
+          <button type="submit" class="btn btn-primary" {% if not setup.can_run %}disabled aria-describedby="run-reason"{% endif %}>{{ ui.spinner() }}<span class="btn-icon-default">{{ ui.icon("zap") }}</span> Run campaign now</button>
         </div>
       </form>
     </section>
@@ -61,7 +77,7 @@
       <h2 id="recent">{{ ui.icon("layers") }} Recent campaigns</h2>
       <a class="btn btn-ghost btn-sm" href="/campaigns">View all {{ ui.icon("arrow-right") }}</a>
     </div>
-    {% include "_campaign_table.html" %}
+    {% with compact=True %}{% include "_campaign_table.html" %}{% endwith %}
   </section>
 </div>
 {% endblock %}

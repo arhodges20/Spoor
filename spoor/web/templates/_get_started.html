@@ -1,0 +1,44 @@
+{#- Dashboard "Get started" checklist. Expects `setup` (spoor.web.onboarding.SetupState). -#}
+{% set total = setup.steps|length %}
+<section class="card get-started {{ 'is-complete' if setup.complete }}" aria-labelledby="gs-title">
+  <div class="card-head">
+    <div>
+      <h2 id="gs-title">{{ ui.icon("check-circle" if setup.complete else "zap") }} {{ "You're all set" if setup.complete else "Get started" }}</h2>
+      <div class="card-sub">
+        {% if setup.complete %}Spoor is ready. Start continuous mode whenever you like, or keep running single campaigns.
+        {% else %}A few steps to your first hunt. Do them in any order.{% endif %}
+      </div>
+    </div>
+    <div class="row">
+      <span class="gs-count" aria-live="polite"><strong>{{ setup.done_count }} of {{ total }}</strong> done</span>
+      {% if setup.complete %}
+      <form method="post" action="/onboarding/dismiss"><button type="submit" class="btn btn-secondary btn-sm">Dismiss</button></form>
+      {% else %}
+      <a class="btn btn-ghost btn-sm" href="/wizard">{{ ui.icon("layers") }} Guided setup</a>
+      {% endif %}
+    </div>
+  </div>
+  <div class="progress gs-progress" role="progressbar" aria-label="Setup progress" aria-valuemin="0" aria-valuemax="{{ total }}" aria-valuenow="{{ setup.done_count }}">
+    <span style="width: {{ (100 * setup.done_count / total)|round|int }}%"></span>
+  </div>
+  {% if not setup.complete %}
+  <ol class="gs-list">
+    {% for s in setup.steps %}
+    <li class="gs-step {{ 'done' if s.done }}" data-step="{{ s.key }}" data-done="{{ 'true' if s.done else 'false' }}">
+      <span class="gs-mark" aria-hidden="true">{% if s.done %}{{ ui.icon("check") }}{% else %}{{ loop.index }}{% endif %}</span>
+      <div class="gs-text">
+        <span class="gs-title">{{ s.title }}<span class="sr-only">{{ ': done' if s.done else ': to do' }}</span></span>
+        <span class="gs-hint">{{ s.hint }}</span>
+      </div>
+      {% if not s.done %}
+        {% if s.key == "campaign" and not setup.can_run %}
+        <span class="gs-wait small faint">After a target passes preflight</span>
+        {% else %}
+        <a class="btn btn-secondary btn-sm" href="{{ s.href }}">{{ s.action }} {{ ui.icon("arrow-right") }}</a>
+        {% endif %}
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+</section>

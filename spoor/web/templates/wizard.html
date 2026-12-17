@@ -5,16 +5,22 @@
 <div class="wizard-page">
   <div class="wizard-top">
     <span class="brand">{{ ui.logo_mark() }}{{ ui.wordmark() }}</span>
-    <button type="button" class="btn btn-ghost btn-icon btn-sm theme-toggle" data-theme-toggle aria-label="Toggle theme">{{ ui.icon("moon", "i-moon") }}{{ ui.icon("sun", "i-sun") }}</button>
+    <div class="row">
+      <a class="btn btn-ghost btn-sm" href="/">Skip for now {{ ui.icon("arrow-right") }}</a>
+      <button type="button" class="btn btn-ghost btn-icon btn-sm theme-toggle" data-theme-toggle aria-label="Toggle theme">{{ ui.icon("moon", "i-moon") }}{{ ui.icon("sun", "i-sun") }}</button>
+    </div>
   </div>
 
+  {#- Ticks reflect real progress (from the Get started checklist), not just steps visited. -#}
+  {% set real_done = {1: setup.steps[0].done, 2: setup.steps[1].done, 3: setup.steps[2].done} %}
   <ol class="stepper" aria-label="Setup progress">
     {% for name in steps %}
-    <li class="{{ 'done' if loop.index < step else ('current' if loop.index == step else '') }}" {% if loop.index == step %}aria-current="step"{% endif %}>
-      {% if loop.index < step %}<a href="/wizard?step={{ loop.index }}">{% endif %}
-      <span class="step-dot">{% if loop.index < step %}{{ ui.icon("check") }}{% else %}{{ loop.index }}{% endif %}</span>
-      <span class="step-name">{{ name }}</span>
-      {% if loop.index < step %}</a>{% endif %}
+    {% set is_done = real_done.get(loop.index, loop.index < step) %}
+    <li class="{{ 'current' if loop.index == step else ('done' if is_done else '') }}" {% if loop.index == step %}aria-current="step"{% endif %}>
+      <a href="/wizard?step={{ loop.index }}">
+        <span class="step-dot">{% if is_done and loop.index != step %}{{ ui.icon("check") }}<span class="sr-only">done: </span>{% else %}{{ loop.index }}{% endif %}</span>
+        <span class="step-name">{{ name }}</span>
+      </a>
     </li>
     {% endfor %}
   </ol>
@@ -33,6 +39,7 @@
           <span class="hint">Example: <code>192.168.56.0/24</code> for a VirtualBox host-only network. RFC 1918, link-local and ULA ranges only.</span>
         </div>
         <div class="form-actions">
+          <a class="btn btn-ghost" href="/">{{ ui.icon("chevron-left") }} Back</a>
           <button type="submit" class="btn btn-primary">{{ ui.spinner() }}Next {{ ui.icon("arrow-right", "btn-icon-default") }}</button>
         </div>
       </form>
@@ -46,13 +53,39 @@
           <div class="code mt-2"><pre>scripts\Enable-SpoorTarget.ps1 -SpoorHost {{ advertise_host }}</pre>{{ ui.copy_button("scripts\\Enable-SpoorTarget.ps1 -SpoorHost " ~ advertise_host, "Copy command") }}</div>
         </div>
       </div>
+      {% if targets %}
+      <div class="field">
+        <span class="label">Your targets</span>
+        <ul class="target-pick">
+          {% for t in targets %}
+          <li><span class="target-name"><strong>{{ t.name }}</strong><span class="sub">{{ t.host }} · {{ t.account }}</span></span>{{ ui.badge(t.preflight_status) }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+      <details class="add-another">
+        <summary class="btn btn-secondary btn-sm">{{ ui.icon("plus") }} Add another target</summary>
+        <div class="mt-4">
+          {% with t=None, action="/wizard/target", submit="Add target", drawer=False, back=None %}{% include "_target_form.html" %}{% endwith %}
+        </div>
+      </details>
+      <div class="form-actions mt-6">
+        <a class="btn btn-ghost" href="/wizard?step=1">{{ ui.icon("chevron-left") }} Back</a>
+        <a class="btn btn-primary" href="/wizard?step=3">Next {{ ui.icon("arrow-right") }}</a>
+      </div>
+      {% else %}
       {% with t=None, action="/wizard/target", submit="Add target", drawer=False, back="/wizard?step=1" %}{% include "_target_form.html" %}{% endwith %}
+      {% endif %}
 
     {% elif step == 3 %}
       <h1>Preflight</h1>
       {% if target %}
         <p class="lead">Checks connectivity, credentials and logging on <strong>{{ target.name }}</strong>
           (<span class="mono">{{ target.host }}</span>). Fix any failures, then re-run. Warnings are OK.</p>
+        {% if targets|length > 1 %}
+        <div class="segmented mb-4" role="group" aria-label="Choose target">
+          {% for t in targets %}<a href="/wizard?step=3&amp;target={{ t.id }}" {% if t.id == target.id %}aria-current="true"{% endif %}><span>{{ t.name }}</span></a>{% endfor %}
+        </div>
+        {% endif %}
         <span id="pf-badge-{{ target.id }}" hidden></span>
         <div class="card" style="background: var(--raised)">
           {% include "_preflight.html" %}
@@ -62,8 +95,11 @@
           <a class="btn btn-primary" href="/wizard?step=4">Next {{ ui.icon("arrow-right") }}</a>
         </div>
       {% else %}
-        <p class="lead">Add a target first.</p>
-        <div class="form-actions"><a class="btn btn-primary" href="/wizard?step=2">{{ ui.icon("chevron-left") }} Add a target</a></div>
+        <p class="lead">Add a target first, or skip ahead and come back later.</p>
+        <div class="form-actions">
+          <a class="btn btn-ghost" href="/wizard?step=2">{{ ui.icon("chevron-left") }} Back</a>
+          <a class="btn btn-secondary" href="/wizard?step=4">Next {{ ui.icon("arrow-right") }}</a>
+        </div>
       {% endif %}
 
     {% elif step == 4 %}
@@ -86,9 +122,15 @@
       </form>
 
     {% else %}
+      {% if setup.can_run %}
       <h1>Ready to hunt</h1>
       <p class="lead">Spoor stays <strong>paused</strong> until you press <em>Start continuous mode</em> on the dashboard,
         or run a single campaign with <em>Run campaign now</em>.</p>
+      {% else %}
+      <h1>Almost there</h1>
+      <p class="lead">You can finish now and come back to the rest later. The Dashboard's Get started card keeps track.</p>
+      <div class="callout info mb-4">{{ ui.icon("info") }}<div><strong>Still to do</strong> {{ setup.blocker }}</div></div>
+      {% endif %}
       <dl class="summary-list">
         <dt>Scope</dt><dd class="mono">{{ settings.scope_cidrs|join(', ') or '—' }}</dd>
         <dt>Target</dt><dd>{% if target %}{{ target.name }} <span class="mono faint">{{ target.host }}</span> {{ ui.badge(target.preflight_status) }}{% else %}—{% endif %}</dd>
@@ -98,7 +140,7 @@
       </dl>
       <form method="post" action="/wizard/finish" class="form-actions mt-6">
         <a class="btn btn-ghost" href="/wizard?step=4">{{ ui.icon("chevron-left") }} Back</a>
-        <button type="submit" class="btn btn-primary btn-lg">{{ ui.spinner() }}Finish setup {{ ui.icon("check", "btn-icon-default") }}</button>
+        <button type="submit" class="btn btn-primary btn-lg">{{ ui.spinner() }}{{ 'Finish setup' if setup.can_run else 'Go to Dashboard' }} {{ ui.icon("check" if setup.can_run else "arrow-right", "btn-icon-default") }}</button>
       </form>
     {% endif %}
     </div>

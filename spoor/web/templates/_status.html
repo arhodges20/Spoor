@@ -52,7 +52,12 @@
         <div class="empty" style="padding: var(--s-6)">
           <div class="empty-icon">{{ ui.icon("campaigns") }}</div>
           <h3>No campaign running</h3>
+          {% if not setup.can_run %}
+          <p>{{ setup.blocker }}</p>
+          {% if settings.onboarding_dismissed %}<a class="btn btn-secondary btn-sm" href="{{ setup.next_step.href }}">{{ setup.next_step.action }} {{ ui.icon("arrow-right") }}</a>{% endif %}
+          {% else %}
           <p>{{ 'Start continuous mode or run a single campaign below.' if status.paused else 'The next campaign starts ' ~ eta(settings.next_campaign_at) ~ '.' }}</p>
+          {% endif %}
         </div>
       {% endif %}
     </div>

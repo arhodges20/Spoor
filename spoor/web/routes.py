@@ -22,6 +22,7 @@ from ..preflight import fix_script, run_preflight
 from ..scope import ScopeError, check_host, parse_allowlist
 from .api import status_payload
 from .auth import require_admin
+from .onboarding import SetupState, setup_state
 
 router = APIRouter(dependencies=[Depends(require_admin)], include_in_schema=False)
 templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
@@ -97,6 +98,12 @@ def state(request: Request):
     return request.app.state
 
 
+def setup(request: Request) -> SetupState:
+    """Get-started checklist and the reason (if any) no campaign can run yet."""
+    s = state(request)
+    return setup_state(s.db, s.scheduler, s.db.get_settings())
+
+
 # ---------------------------------------------------------------------- dashboard
 def dashboard_context(request: Request) -> dict:
     """Read-only numbers for the dashboard stat row and active-campaign card.
@@ -124,15 +131,19 @@ def dashboard_context(request: Request) -> dict:
         "campaign_total": total["n"],
         "running": len(status["running"]),
     }
-    return {"status": status, "active": active, "stats": stats, "targets": targets}
+    return {
+        "status": status,
+        "active": active,
+        "stats": stats,
+        "targets": targets,
+        "setup": setup(request),
+    }
 
 
 @router.get("/", response_class=HTMLResponse)
 def dashboard(request: Request):
+    # Always the landing page. Setup is guided by the "Get started" card, never forced.
     s = state(request)
-    settings = s.db.get_settings()
-    if not settings["wizard_done"]:
-        return redirect("/wizard")
     return render(
         request,
         "dashboard.html",
@@ -156,6 +167,9 @@ async def run_now(request: Request):
         target_id = int(target_text) if target_text else None
     except ValueError:
         return redirect("/", err="Seed must be a whole number.")
+    blocker = setup(request).blocker  # the UI disables the button too; never rely on that alone
+    if blocker:
+        return redirect("/", err=f"Can't run a campaign yet. {blocker}")
     try:
         cid = state(request).scheduler.create_campaign(seed=seed, target_id=target_id)
     except ValueError as exc:
@@ -166,6 +180,9 @@ async def run_now(request: Request):
 
 @router.post("/start")
 def start(request: Request):
+    blocker = setup(request).blocker
+    if blocker:
+        return redirect("/", err=f"Can't start continuous mode yet. {blocker}")
     state(request).scheduler.start_continuous()
     return redirect("/", ok="Continuous mode started.")
 
@@ -184,19 +201,32 @@ def kill(request: Request):
     )
 
 
+@router.post("/onboarding/dismiss")
+def onboarding_dismiss(request: Request):
+    if not setup(request).complete:
+        return redirect("/", err="Finish the Get started checklist first.")
+    state(request).db.update_settings(onboarding_dismissed=True)
+    return redirect("/")
+
+
 # ---------------------------------------------------------------------- wizard
+# Optional guided setup. Every step can be skipped; the Dashboard checklist tracks progress.
 @router.get("/wizard", response_class=HTMLResponse)
-def wizard(request: Request, step: int = 1):
+def wizard(request: Request, step: int = 1, target: int | None = None):
     s = state(request)
     targets = s.db.list_targets()
     step = max(1, min(step, len(WIZARD_STEPS)))
+    # Pre-fill from existing data: the chosen target, else the newest one.
+    chosen = next((t for t in targets if t.id == target), targets[-1] if targets else None)
     return render(
         request,
         "wizard.html",
         step=step,
         steps=WIZARD_STEPS,
-        target=targets[-1] if targets else None,
+        targets=targets,
+        target=chosen,
         advertise_host=s.config.advertise_host,
+        setup=setup(request),
     )
 
 
@@ -229,14 +259,22 @@ async def wizard_settings(request: Request):
 
 @router.post("/wizard/finish")
 def wizard_finish(request: Request):
-    state(request).db.update_settings(wizard_done=True)  # stays paused (safe default)
-    return redirect("/", ok="Setup complete. Spoor is paused: press Start or Run campaign now.")
+    # Sets no flag: the Dashboard checklist shows whatever is still left. Spoor stays paused.
+    if setup(request).blocker:
+        return redirect("/", ok="Guided setup closed. The Get started card shows what's left.")
+    return redirect("/", ok="You're set up. Spoor is paused: press Start or Run campaign now.")
 
 
 # ---------------------------------------------------------------------- targets
 @router.get("/targets", response_class=HTMLResponse)
 def targets_page(request: Request):
-    return render(request, "targets.html", targets=state(request).db.list_targets(), edit=None)
+    return render(
+        request,
+        "targets.html",
+        targets=state(request).db.list_targets(),
+        edit=None,
+        setup=setup(request),
+    )
 
 
 @router.get("/targets/{target_id}/edit", response_class=HTMLResponse)
@@ -245,7 +283,9 @@ def target_edit_page(request: Request, target_id: int):
     t = s.db.get_target(target_id)
     if t is None:
         raise HTTPException(status_code=404)
-    return render(request, "targets.html", targets=s.db.list_targets(), edit=t)
+    return render(
+        request, "targets.html", targets=s.db.list_targets(), edit=t, setup=setup(request)
+    )
 
 
 @router.post("/targets")
@@ -339,7 +379,12 @@ async def settings_save(request: Request):
 # ---------------------------------------------------------------------- campaigns
 @router.get("/campaigns", response_class=HTMLResponse)
 def campaigns_page(request: Request):
-    return render(request, "campaigns.html", campaigns=state(request).db.list_campaigns())
+    return render(
+        request,
+        "campaigns.html",
+        campaigns=state(request).db.list_campaigns(),
+        setup=setup(request),
+    )
 
 
 @router.get("/campaigns/{campaign_id}", response_class=HTMLResponse)

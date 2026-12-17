@@ -50,7 +50,7 @@ def config(tmp_path):
 @pytest.fixture
 def lab(db, clock):
     """A DB with a scope allowlist and one target that passed preflight."""
-    db.update_settings(scope_cidrs=["192.168.56.0/24"], wizard_done=True)
+    db.update_settings(scope_cidrs=["192.168.56.0/24"])
     tid = db.add_target(
         name="win10",
         host="192.168.56.10",

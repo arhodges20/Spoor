@@ -284,6 +284,36 @@
       });
     });
     init(document);
+    handleHash(location.hash);
+  });
+
+  /* ---------------------------------------------------------------- hash links */
+  // Links like /targets#add-target open that drawer; /#run-now and /settings#safety scroll to
+  // the section, highlight it and focus its first usable field (sections opt in with
+  // data-hash-focus).
+  function handleHash(hash) {
+    if (!hash || hash.length < 2) return;
+    var el = document.getElementById(decodeURIComponent(hash.slice(1)));
+    if (!el) return;
+    if (el.tagName === "DIALOG") {
+      if (!el.open && el.showModal) el.showModal();
+      el.addEventListener("close", function () {
+        if (location.hash === hash) history.replaceState(null, "", location.pathname + location.search);
+      }, { once: true });
+      return;
+    }
+    if (!el.hasAttribute("data-hash-focus")) return;
+    var field = $("input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled])", el);
+    el.classList.add("flash");
+    setTimeout(function () { el.classList.remove("flash"); }, 1600);
+    if (field) setTimeout(function () { field.focus(); }, 60);
+  }
+  window.addEventListener("hashchange", function () { handleHash(location.hash); });
+  document.addEventListener("click", function (e) {
+    // Same-hash clicks fire no hashchange; handle them directly.
+    var a = e.target.closest && e.target.closest('a[href*="#"]');
+    if (!a || a.pathname !== location.pathname || a.hash !== location.hash) return;
+    handleHash(a.hash);
   });
 
   // After HTMX swaps: re-init widgets in the new content and open preflight panels.

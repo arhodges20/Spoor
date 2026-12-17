@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict
 
 from .. import answerkey
 from .auth import require_admin
+from .onboarding import run_blocker
 
 router = APIRouter(prefix="/api", tags=["api"], dependencies=[Depends(require_admin)])
 
@@ -142,7 +143,11 @@ def api_kill(request: Request) -> dict:
 
 @router.post("/start")
 def api_start(request: Request) -> dict:
-    request.app.state.scheduler.start_continuous()
+    state = request.app.state
+    blocker = run_blocker(state.db, state.scheduler, state.db.get_settings())
+    if blocker:
+        raise HTTPException(status_code=409, detail=blocker)
+    state.scheduler.start_continuous()
     return status_payload(request)
 
 

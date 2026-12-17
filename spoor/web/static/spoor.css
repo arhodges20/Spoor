@@ -786,3 +786,56 @@ details:not([open]) > summary.card-head { border-bottom: 0; }
 @media (max-width: 640px) {
   .table th, .table td { padding-left: var(--s-3); padding-right: var(--s-3); }
 }
+
+/* Get started checklist (Dashboard) */
+.get-started .card-head { border-bottom: 0; padding-bottom: var(--s-3); }
+.gs-count { color: var(--text-muted); font-size: var(--fs-sm); white-space: nowrap; }
+.gs-count strong { color: var(--text); font-variant-numeric: tabular-nums; }
+.gs-progress { margin: 0 var(--s-5); }
+.gs-list { list-style: none; margin: 0; padding: var(--s-2) var(--s-5) var(--s-4); display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-3); }
+.gs-step { display: grid; grid-template-columns: 28px minmax(0, 1fr); grid-template-rows: 1fr auto; gap: var(--s-2) var(--s-3); padding: var(--s-4); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--raised); }
+.gs-step > .btn, .gs-step > .gs-wait { grid-column: 2; justify-self: start; }
+.gs-mark { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: var(--fs-sm); font-weight: 600; border: 1px solid var(--border-strong); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.gs-mark svg { width: 15px; height: 15px; }
+.gs-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.gs-title { font-weight: 600; }
+.gs-hint { color: var(--text-muted); font-size: var(--fs-sm); }
+.gs-step.done { background: transparent; border-style: dashed; }
+.gs-step.done .gs-mark { background: var(--success-tint); border-color: transparent; color: var(--success-fg); }
+.gs-step.done .gs-title { color: var(--text-muted); font-weight: 500; text-decoration: line-through; text-decoration-color: var(--text-faint); }
+.gs-step.done .gs-hint { color: var(--text-faint); }
+.get-started.is-complete { border-color: color-mix(in srgb, var(--success) 40%, var(--border)); }
+.get-started.is-complete .card-head h2 svg { color: var(--success-fg); }
+.get-started.is-complete .gs-progress { margin-bottom: var(--s-5); }
+.get-started.is-complete .gs-progress span { background: var(--success); }
+@media (max-width: 1100px) { .gs-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .gs-list { grid-template-columns: minmax(0, 1fr); } }
+
+/* Disabled actions explain themselves: hover or focus the wrapper to see why. */
+.tip-wrap { position: relative; display: inline-flex; border-radius: var(--r-sm); }
+.tip-wrap:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.tip-wrap::after {
+  content: attr(data-tip); position: absolute; right: 0; top: calc(100% + 8px);
+  width: max-content; max-width: 280px; padding: var(--s-2) var(--s-3);
+  background: var(--text); color: var(--bg); border-radius: var(--r-sm);
+  font-size: var(--fs-xs); font-weight: 500; line-height: 1.4; white-space: normal; text-align: left;
+  opacity: 0; pointer-events: none; transition: opacity .12s var(--ease); z-index: 40;
+}
+.tip-wrap:hover::after, .tip-wrap:focus-visible::after { opacity: 1; }
+
+/* Brief highlight when a link jumps to a section (e.g. "Run your first campaign"). */
+.flash { animation: flash 1.6s var(--ease); }
+@keyframes flash { 0%, 60% { box-shadow: 0 0 0 2px var(--accent); } 100% { box-shadow: 0 0 0 0 transparent; } }
+@media (prefers-reduced-motion: reduce) { .flash { animation: none; } }
+
+/* Wizard: existing targets and target picker */
+.mb-4 { margin-bottom: var(--s-4); }
+.target-pick { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--r-md); }
+.target-pick li { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: var(--s-3) var(--s-4); }
+.target-pick li + li { border-top: 1px solid var(--border); }
+.add-another { margin-top: var(--s-4); }
+.add-another > summary { list-style: none; }
+.add-another > summary::-webkit-details-marker { display: none; }
+.add-another[open] > summary { display: none; }
+.segmented a { text-decoration: none; }
+.segmented a[aria-current] span { background: var(--raised); color: var(--text); box-shadow: inset 0 0 0 1px var(--border-strong); }

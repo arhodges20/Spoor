@@ -45,10 +45,13 @@ def test_pages_require_auth(fresh):
         assert c.get(path, auth=("admin", "nope")).status_code == 401, path
 
 
-def test_fresh_install_redirects_to_wizard(fresh):
+def test_fresh_install_lands_on_dashboard(fresh):
     c, _ = fresh
     r = c.get("/", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/wizard"
+    assert r.status_code == 200  # no forced wizard
+    assert "Get started" in r.text and "0 of 4" in r.text
+    assert 'href="/wizard"' in r.text  # guided setup is offered, not imposed
+    assert "Define your scope, then add a target and pass preflight first." in r.text
 
 
 def test_wizard_flow(fresh):
@@ -92,7 +95,8 @@ def test_wizard_flow(fresh):
     r = c.post("/wizard/finish", follow_redirects=False)
     assert r.headers["location"].startswith("/")
     s = db.get_settings()
-    assert s["wizard_done"] and s["paused"]  # still paused after the wizard
+    assert s["paused"]  # still paused after the wizard
+    assert "wizard_done" not in s
     assert s["allow_system_changes"] and s["difficulty"] == 1 and s["linger_min"] == 5
 
     dash = c.get("/")
@@ -137,7 +141,7 @@ def test_settings_persist(fresh):
 
 def test_target_pages_never_show_password(fresh):
     c, app = fresh
-    app.state.db.update_settings(scope_cidrs=["192.168.56.0/24"], wizard_done=True)
+    app.state.db.update_settings(scope_cidrs=["192.168.56.0/24"])
     c.post("/targets", data={"host": "192.168.56.10", "username": "u", "password": "Sup3rS3cret!"})
     t = app.state.db.list_targets()[0]
     for path in ("/targets", f"/targets/{t.id}/edit", "/"):
@@ -147,7 +151,7 @@ def test_target_pages_never_show_password(fresh):
 
 def test_preflight_failure_and_fix_script(fresh):
     c, app = fresh
-    app.state.db.update_settings(scope_cidrs=["192.168.56.0/24"], wizard_done=True)
+    app.state.db.update_settings(scope_cidrs=["192.168.56.0/24"])
     app.state.preflight_overrides = {
         "port_check": lambda addr, port: port != 5985,
         "share_check": lambda addr, creds: (False, "STATUS_ACCESS_DENIED"),
@@ -164,7 +168,7 @@ def test_preflight_failure_and_fix_script(fresh):
 def test_run_now_and_reveal_pages(fresh):
     c, app = fresh
     db = app.state.db
-    db.update_settings(scope_cidrs=["192.168.56.0/24"], wizard_done=True)
+    db.update_settings(scope_cidrs=["192.168.56.0/24"])
     tid = db.add_target(
         name="w", host="192.168.56.10", username="u", password="p", domain="", now=1
     )
@@ -188,7 +192,12 @@ def test_run_now_and_reveal_pages(fresh):
 
 def test_kill_and_start_buttons(fresh):
     c, app = fresh
-    app.state.db.update_settings(wizard_done=True)
+    db = app.state.db
+    db.update_settings(scope_cidrs=["192.168.56.0/24"])
+    tid = db.add_target(
+        name="w", host="192.168.56.10", username="u", password="p", domain="", now=1
+    )
+    db.set_preflight(tid, "warn", [], 1)  # warnings are enough
     c.post("/start")
     assert app.state.db.get_settings()["paused"] is False
     c.post("/kill")
@@ -197,7 +206,6 @@ def test_kill_and_start_buttons(fresh):
 
 def test_status_partial(fresh):
     c, app = fresh
-    app.state.db.update_settings(wizard_done=True)
     assert "Paused" in c.get("/partials/status").text
 
 
@@ -217,3 +225,123 @@ def test_app_refuses_to_start_without_password(tmp_path):
     cfg = load_config({"SPOOR_ADMIN_PASSWORD": "long-enough", "SPOOR_ADVERTISE_HOST": "10.0.0.5"})
     assert cfg.sink_url == "http://10.0.0.5:8000/sink"
     assert "long-enough" not in repr(cfg)
+
+
+# ---------------------------------------------------------------------- onboarding
+def _steps(html: str) -> dict[str, bool]:
+    """Parse the Get started checklist into {step: done}."""
+    import re
+
+    return {
+        m.group(1): m.group(2) == "true"
+        for m in re.finditer(r'data-step="(\w+)" data-done="(true|false)"', html)
+    }
+
+
+def test_get_started_checklist_tracks_each_step(fresh):
+    c, app = fresh
+    db = app.state.db
+    page = c.get("/").text
+    assert _steps(page) == {"scope": False, "target": False, "preflight": False, "campaign": False}
+
+    db.update_settings(scope_cidrs=["192.168.56.0/24"])
+    assert _steps(c.get("/").text)["scope"] is True
+    assert "1 of 4" in c.get("/").text
+
+    tid = db.add_target(
+        name="w", host="192.168.56.10", username="u", password="p", domain="", now=1
+    )
+    page = c.get("/").text
+    assert _steps(page)["target"] is True and _steps(page)["preflight"] is False
+    assert "No target has passed preflight yet" in page  # run/start explain what's missing
+
+    db.set_preflight(tid, "fail", [], 1)
+    assert _steps(c.get("/").text)["preflight"] is False
+    db.set_preflight(tid, "warn", [], 1)
+    page = c.get("/").text
+    assert _steps(page)["preflight"] is True and "3 of 4" in page
+    assert "No target has passed preflight yet" not in page
+
+    c.post("/run", data={"seed": "5"})
+    page = c.get("/").text
+    assert "all set" in page and "4 of 4" in page and "Dismiss" in page
+    assert _steps(page) == {}  # the list collapses to the success state
+
+    r = c.post("/onboarding/dismiss", follow_redirects=False)
+    assert r.headers["location"] == "/"
+    assert db.get_settings()["onboarding_dismissed"] is True
+    assert "Get started" not in c.get("/").text and "all set" not in c.get("/").text
+
+
+def test_dismiss_refused_until_complete(fresh):
+    c, app = fresh
+    r = c.post("/onboarding/dismiss", follow_redirects=False)
+    assert "err=" in r.headers["location"]
+    assert app.state.db.get_settings()["onboarding_dismissed"] is False
+
+
+def test_run_and_start_rejected_server_side_without_eligible_target(fresh):
+    c, app = fresh
+    db = app.state.db
+    page = c.get("/").text
+    assert "disabled" in page  # UI disables them, but the server must refuse too
+
+    for path in ("/start", "/run"):
+        r = c.post(path, data={"seed": "1"}, follow_redirects=False)
+        assert r.headers["location"].startswith("/?err="), path
+        assert "scope" in r.headers["location"].lower()
+
+    db.update_settings(scope_cidrs=["192.168.56.0/24"])
+    tid = db.add_target(
+        name="w", host="192.168.56.10", username="u", password="p", domain="", now=1
+    )
+    db.set_preflight(tid, "fail", [], 1)
+    r = c.post("/start", follow_redirects=False)
+    assert "preflight" in r.headers["location"].lower()
+    r = c.post("/run", data={}, follow_redirects=False)
+    assert "preflight" in r.headers["location"].lower()
+    assert db.get_settings()["paused"] is True
+    assert db.query_one("SELECT COUNT(*) AS n FROM campaigns")["n"] == 0
+    assert c.post("/api/start").status_code == 409  # the API refuses the same way
+
+
+def test_wizard_is_optional_and_skippable(fresh):
+    c, app = fresh
+    for step in range(1, 6):
+        page = c.get(f"/wizard?step={step}").text
+        assert "Skip for now" in page and 'href="/"' in page, step
+        assert "Back" in page, step
+    # Finishing with nothing done just returns to the Dashboard; no flag, no gate.
+    r = c.post("/wizard/finish", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/?")
+    assert c.get("/", follow_redirects=False).status_code == 200
+
+
+def test_wizard_prefills_existing_data(fresh):
+    c, app = fresh
+    db = app.state.db
+    db.update_settings(scope_cidrs=["10.20.0.0/16"])
+    db.add_target(name="dc01", host="10.20.4.21", username="u", password="p", domain="", now=1)
+    t2 = db.add_target(name="ws01", host="10.20.4.22", username="u", password="p", domain="", now=1)
+    assert "10.20.0.0/16" in c.get("/wizard?step=1").text
+    step2 = c.get("/wizard?step=2").text
+    assert "dc01" in step2 and "ws01" in step2 and "Add another target" in step2
+    assert f"/targets/{t2}/preflight" in c.get("/wizard?step=3").text  # newest by default
+    t1 = db.list_targets()[0].id
+    assert f"/targets/{t1}/preflight" in c.get(f"/wizard?step=3&target={t1}").text
+
+
+def test_legacy_wizard_done_key_is_ignored(db):
+    db.execute("INSERT INTO settings(key, value) VALUES('wizard_done', 'true')")
+    s = db.get_settings()
+    assert "wizard_done" not in s and s["onboarding_dismissed"] is False
+    db.update_settings(paused=True)  # still writable
+
+
+def test_empty_states_point_to_next_action(fresh):
+    c, app = fresh
+    assert "/settings#safety" in c.get("/targets").text  # no scope yet
+    assert "/settings#safety" in c.get("/campaigns").text
+    app.state.db.update_settings(scope_cidrs=["192.168.56.0/24"])
+    assert 'data-open-dialog="add-target"' in c.get("/targets").text
+    assert "/targets#add-target" in c.get("/campaigns").text

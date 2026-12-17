@@ -114,7 +114,11 @@ CREATE TABLE IF NOT EXISTS agents (
     elevated        INTEGER,
     posture_json    TEXT,
     enrolled_at     REAL NOT NULL,
-    last_seen       REAL
+    last_seen       REAL,
+    checkin_at      REAL,                               -- last posture report
+    latency_ms      INTEGER,                            -- round trip the agent measured
+    skew_s          REAL,                               -- Spoor clock minus the agent's
+    ip_problem      TEXT                                -- why tasks are held (IP changed)
 );
 CREATE INDEX IF NOT EXISTS agents_target ON agents(target_id, status);
 
@@ -149,6 +153,10 @@ SCHEMA_VERSION = 1
 ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("targets", "mode", "TEXT NOT NULL DEFAULT 'agentless'"),
     ("campaigns", "mode", "TEXT NOT NULL DEFAULT 'agentless'"),
+    ("agents", "checkin_at", "REAL"),
+    ("agents", "latency_ms", "INTEGER"),
+    ("agents", "skew_s", "REAL"),
+    ("agents", "ip_problem", "TEXT"),
 )
 
 ENROLL_TOKEN_TTL_S = 3600
@@ -236,6 +244,10 @@ class Agent:
     posture_json: str | None = None
     enrolled_at: float = 0.0
     last_seen: float | None = None
+    checkin_at: float | None = None
+    latency_ms: int | None = None
+    skew_s: float | None = None
+    ip_problem: str | None = None
 
     @property
     def posture(self) -> dict:
@@ -709,6 +721,27 @@ class Database:
 
     def set_agent_status(self, agent_id: int, status: str) -> None:
         self.execute("UPDATE agents SET status=? WHERE id=?", (status, agent_id))
+
+    def record_checkin(
+        self,
+        agent_id: int,
+        *,
+        hostname: str,
+        ip: str,
+        os: str,
+        elevated: bool,
+        posture: dict,
+        latency_ms: int | None,
+        skew_s: float,
+        ip_problem: str | None,
+        now: float,
+    ) -> None:
+        self.execute(
+            "UPDATE agents SET hostname=?, ip=?, os=?, elevated=?, posture_json=?, latency_ms=?, "
+            "skew_s=?, ip_problem=?, checkin_at=?, last_seen=? WHERE id=?",
+            (hostname, ip, os, int(elevated), json.dumps(posture), latency_ms, skew_s,
+             ip_problem, now, now, agent_id),
+        )  # fmt: skip
 
     def set_agent_posture(self, agent_id: int, posture: dict) -> None:
         self.execute("UPDATE agents SET posture_json=? WHERE id=?", (json.dumps(posture), agent_id))

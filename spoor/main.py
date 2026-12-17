@@ -95,6 +95,8 @@ def create_app(
     app.state.agent_nat_addresses = nat_source_addresses()
     # Install-script fetches and enrollments, per source IP (slows token guessing).
     app.state.enroll_limiter = RateLimiter(limit=20, window=60.0)
+    # Failed agent signatures, per source IP: bounds log noise from a misconfigured agent.
+    app.state.agent_failure_limiter = RateLimiter(limit=30, window=60.0)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict:

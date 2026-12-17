@@ -59,6 +59,26 @@ def test_v01_database_migrates_existing_targets_to_agentless(tmp_path, vault):
     again.close()
 
 
+def test_database_from_the_first_agent_build_gains_checkin_columns(tmp_path, vault):
+    """The thin-slice build created `agents` without the check-in columns."""
+    path = tmp_path / "spoor.db"
+    db = Database(path, vault)
+    tid = db.add_agent_target(name="w", host="192.168.56.11", now=1)
+    db.close()
+    old = sqlite3.connect(path)
+    for column in ("checkin_at", "latency_ms", "skew_s", "ip_problem"):
+        old.execute(f"ALTER TABLE agents DROP COLUMN {column}")
+    old.commit()
+    old.close()
+
+    db = Database(path, vault)
+    agent = db.create_agent(target_id=tid, run_as="SYSTEM", secret="s", hostname="w",
+                            ip="192.168.56.11", source_ip="192.168.56.11", source_verified=True,
+                            os="", elevated=True, now=2)  # fmt: skip
+    assert agent.ip_problem is None and agent.checkin_at is None
+    db.close()
+
+
 def test_new_targets_default_to_agent_mode_and_carry_no_credentials(db):
     assert DEFAULT_MODE == AGENT
     tid = db.add_agent_target(name="win11-1", host="192.168.56.11", now=1)

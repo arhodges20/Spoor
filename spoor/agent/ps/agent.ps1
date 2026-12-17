@@ -447,8 +447,14 @@ function Invoke-SpoorHttp([string] $Url, [byte[]] $Body, [hashtable] $Headers, [
         if ($e -and $e.Response) { $resp = $e.Response } else { throw }
     }
     try {
+        # Read at most 1 MB: Spoor's replies are small, and an unsigned flood is ignored anyway.
         $ms = New-Object IO.MemoryStream
-        $resp.GetResponseStream().CopyTo($ms)
+        $in = $resp.GetResponseStream()
+        $buf = New-Object byte[] 65536
+        while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
+            if ($ms.Length + $n -gt 1MB) { throw 'response from Spoor is too large' }
+            $ms.Write($buf, 0, $n)
+        }
         @{
             Status    = [int]$resp.StatusCode
             Body      = $ms.ToArray()
@@ -468,10 +474,12 @@ function Invoke-SpoorSigned([string] $PathWithQuery, $Payload) {
     $ts = [string][int64](Get-SpoorNow)
     $nonce = New-SpoorNonce
     $sig = Get-SpoorRequestMac $script:SpoorKey $ts $nonce 'POST' $PathWithQuery $body
+    $clock = [Diagnostics.Stopwatch]::StartNew()
     $r = Invoke-SpoorHttp ($script:SpoorConfig.url + $PathWithQuery) $body @{
         'X-Spoor-Agent' = $script:SpoorConfig.agent_id; 'X-Spoor-Timestamp' = $ts
         'X-Spoor-Nonce' = $nonce; 'X-Spoor-Sig' = $sig
     }
+    $script:SpoorLastRttMs = [int]$clock.ElapsedMilliseconds   # reported at the next check-in
     $problem = Test-SpoorResponse $script:SpoorKey $nonce $r.Status $r.Body $r.Timestamp $r.Signature (Get-SpoorNow)
     if ($problem) { throw "ignored a response from Spoor: $problem (HTTP $($r.Status))" }
     @{ Status = $r.Status; Data = ([Text.Encoding]::UTF8.GetString($r.Body) | ConvertFrom-Json) }
@@ -586,6 +594,67 @@ function Invoke-SpoorTask($Task) {
     }
 }
 
+function Get-SpoorLocalIp([string] $Url) {
+    # The address this machine uses to reach Spoor. A UDP "connect" only picks a route; no
+    # packet is sent.
+    $u = [Uri]$Url
+    $udp = New-Object Net.Sockets.UdpClient
+    try { $udp.Connect($u.Host, $u.Port); $udp.Client.LocalEndPoint.Address.ToString() }
+    finally { $udp.Close() }
+}
+
+function Test-SpoorElevated {
+    $principal = New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())
+    $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Get-SpoorPosture {
+    # Fixed, read-only probes: the same ones agentless preflight runs over WinRM
+    # (POSTURE_SCRIPT in spoor/preflight.py). Not techniques; they never change anything.
+    $p = @{ utc = [DateTime]::UtcNow.ToString('o'); ps_version = $PSVersionTable.PSVersion.ToString() }
+    try {
+        $p.scriptblock = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' -ErrorAction Stop).EnableScriptBlockLogging
+    } catch { $p.scriptblock = 0 }
+    try {
+        $p.cmdline = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit' -ErrorAction Stop).ProcessCreationIncludeCmdLine_Enabled
+    } catch { $p.cmdline = 0 }
+    try {
+        $csv = & auditpol.exe /get '/subcategory:{0CCE922B-69AE-11D9-BED3-505054503030}' /r | ConvertFrom-Csv
+        $p.audit_process = [string]$csv.'Inclusion Setting'
+    } catch { $p.audit_process = '' }
+    try { $sysmon = Get-Service -Name 'Sysmon*' -ErrorAction SilentlyContinue | Select-Object -First 1 }
+    catch { $sysmon = $null }
+    $p.sysmon = if ($sysmon) { [string]$sysmon.Name } else { '' }
+    $p.sysmon_status = if ($sysmon) { [string]$sysmon.Status } else { '' }
+    try { $p.defender_rtp = [string](Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled }
+    catch { $p.defender_rtp = '' }
+    $p
+}
+
+function Invoke-SpoorCheckin {
+    # Report health and logging posture; Spoor answers with the current poll settings.
+    $os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+    $payload = @{
+        hostname   = $env:COMPUTERNAME
+        ip         = Get-SpoorLocalIp $script:SpoorConfig.url
+        os         = if ($os) { "$($os.Caption) $($os.Version)" } else { '' }
+        elevated   = [bool](Test-SpoorElevated)
+        latency_ms = $script:SpoorLastRttMs
+        posture    = Get-SpoorPosture
+    }
+    $r = Invoke-SpoorSigned '/agent/v1/checkin' $payload
+    Set-SpoorLastContact (Get-SpoorNow)
+    if ($r.Status -eq 410) { return 'stop' }
+    if ($r.Data.PSObject.Properties['config']) {
+        foreach ($k in 'poll_min', 'poll_max', 'expiry_days') {
+            if ($r.Data.config.PSObject.Properties[$k]) { $script:SpoorConfig.$k = $r.Data.config.$k }
+        }
+    }
+    if ($r.Data.PSObject.Properties['checkin_s']) { $script:SpoorCheckinEvery = [Math]::Max(60, [int]$r.Data.checkin_s) }
+    $script:SpoorNextCheckin = (Get-SpoorNow) + $script:SpoorCheckinEvery
+    'ok'
+}
+
 function Invoke-SpoorPoll {
     # One poll. Returns 'stop', 'more' (poll again now) or 'idle'.
     $r = Invoke-SpoorSigned '/agent/v1/poll' @{}
@@ -595,6 +664,7 @@ function Invoke-SpoorPoll {
         Invoke-SpoorSelfUninstall 'requested by Spoor'
         return 'stop'
     }
+    if ($r.Data.PSObject.Properties['held']) { Write-SpoorLog "Spoor is holding steps: $($r.Data.held)" }
     foreach ($task in @($r.Data.tasks)) { if ($task) { Invoke-SpoorTask $task } }
     if ($r.Data.more) { return 'more' }
     'idle'
@@ -605,13 +675,19 @@ function Start-SpoorAgent([switch] $Once) {
     $script:SpoorAllowlist = ConvertTo-SpoorAllowlist $SpoorAllowlistJson
     $script:SpoorLastWrite = 0
     $script:SpoorTaskCount = 0
-    $expiry = [double]$script:SpoorConfig.expiry_days * 86400
+    $script:SpoorLastRttMs = $null
+    $script:SpoorCheckinEvery = 600
+    $script:SpoorNextCheckin = 0     # check in right away
     Write-SpoorLog "agent $SpoorAgentVersion starting as $([Security.Principal.WindowsIdentity]::GetCurrent().Name)"
     while ($true) {
         $state = 'idle'
-        try { $state = Invoke-SpoorPoll }
-        catch {
+        try {
+            if ((Get-SpoorNow) -ge $script:SpoorNextCheckin) { $state = Invoke-SpoorCheckin }
+            if ($state -ne 'stop') { $state = Invoke-SpoorPoll }
+        } catch {
             Write-SpoorLog "poll failed: $($_.Exception.Message)"
+            $script:SpoorNextCheckin = [Math]::Min($script:SpoorNextCheckin, (Get-SpoorNow) + 60)
+            $expiry = [double]$script:SpoorConfig.expiry_days * 86400
             if ((Get-SpoorNow) - (Get-SpoorLastContact) -gt $expiry) {
                 Invoke-SpoorSelfUninstall "no contact with Spoor for $($script:SpoorConfig.expiry_days) days"
                 return

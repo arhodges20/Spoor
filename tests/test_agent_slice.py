@@ -8,65 +8,17 @@ import base64
 import re
 
 import pytest
-from fastapi.testclient import TestClient
 
 from spoor import answerkey
 from spoor.agent import service
 from spoor.agent.launch import agent_command_line
 from spoor.agent.service import MISMATCH, NAT, PUBLIC, VERIFIED, classify_source
-from spoor.executors.base import FakeExecutor
 from spoor.generator import CampaignSettings, generate
 from spoor.library import get_library
-from spoor.main import create_app
 from spoor.modes import AGENT, AGENT_CHANNEL
 from spoor.web.agent_routes import ps_file
-from tests.conftest import AUTH
+from tests.agent_lab import DOCKER_GW, TARGET_IP, add_agent_target, enrolled_agent
 from tests.fake_agent import FakeAgent
-
-TARGET_IP = "192.168.56.11"
-DOCKER_GW = "172.17.0.1"
-
-
-@pytest.fixture
-def lab_app(config, db, clock):
-    db.update_settings(scope_cidrs=["192.168.56.0/24"])
-    fake = FakeExecutor()
-    app = create_app(config, executors={"winrm": fake, "wmi": fake}, clock=clock, db=db)
-    app.state.agent_nat_addresses = frozenset({DOCKER_GW})
-    app.state.fake = fake
-    return app
-
-
-@pytest.fixture
-def admin(lab_app):
-    with TestClient(lab_app) as c:
-        c.post("/login", data={"username": AUTH[0], "password": AUTH[1]})
-        yield c
-
-
-def add_agent_target(admin, host=TARGET_IP, run_as="spoor-agent") -> tuple[int, str]:
-    """Add a target through the UI and return (target id, the install one-liner it shows)."""
-    r = admin.post(
-        "/targets",
-        data={"mode": "agent", "host": host, "name": "win11-1", "run_as": run_as},
-        follow_redirects=False,
-    )
-    assert r.status_code == 303
-    location = r.headers["location"]
-    tid = int(re.match(r"/targets/(\d+)/agent", location).group(1))
-    assert "spoor_enroll" in r.headers["set-cookie"]
-    page = admin.get(location).text
-    cmd = re.search(r'<pre id="install-cmd">(.*?)</pre>', page, re.S).group(1)
-    return tid, cmd.replace("&#39;", "'").replace("&quot;", '"')
-
-
-def enrolled_agent(lab_app, admin, clock, **kw) -> tuple[int, FakeAgent]:
-    tid, cmd = add_agent_target(admin)
-    agent = FakeAgent(lab_app, ip=TARGET_IP, clock=clock, **kw)
-    agent.install(cmd)
-    status, data = agent.enroll()
-    assert status == 200, data
-    return tid, agent
 
 
 # ---------------------------------------------------------------------- install + UI

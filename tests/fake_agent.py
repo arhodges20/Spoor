@@ -145,6 +145,26 @@ class FakeAgent:
         data = self._verify(r, self.secret, nonce) if verify else None
         return r.status_code, data, r
 
+    # ------------------------------------------------------------------ check-in
+    POSTURE = {
+        "utc": "", "scriptblock": 1, "cmdline": 1, "audit_process": "Success",
+        "sysmon": "Sysmon64", "sysmon_status": "Running", "defender_rtp": "True",
+        "ps_version": "5.1.22621.2506",
+    }  # fmt: skip
+
+    def checkin(self, *, ts: int | None = None, **overrides) -> tuple[int, dict]:
+        """What Invoke-SpoorCheckin sends (Get-SpoorPosture, as on a well-set-up lab VM)."""
+        payload = {
+            "hostname": self.hostname,
+            "ip": self.ip,
+            "os": "Windows 11 Pro 10.0.22631",
+            "elevated": True,
+            "latency_ms": 12,
+            "posture": dict(self.POSTURE),
+        } | overrides
+        status, data, _ = self.signed("/agent/v1/checkin", payload, ts=ts)
+        return status, data
+
     # ------------------------------------------------------------------ the loop
     def run_task(self, task: dict) -> dict:
         reason = None

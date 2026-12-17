@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from ..db import Agent, Database, Target
 from ..executors.base import DEFAULT_TIMEOUT, FAILED, OUTPUT_LIMIT, classify, truncate
 from ..modes import AGENT_CHANNEL, RUN_AS_SYSTEM
-from ..preflight import INFO, PASS, WARN
+from ..preflight import CLOCK_SKEW_WARN_S, FAIL, INFO, PASS, WARN, _posture_checks
 from ..scope import Resolver, check_host, is_private, system_resolver
 from .templates import check_command
 
@@ -32,6 +32,11 @@ log = logging.getLogger("spoor.agent")
 
 REFUSED = "refused"
 OUTCOMES = ("ran", "refused", "timeout", "error")
+CHECKIN_EVERY_S = 600  # how often the agent reports posture (it also does so at startup)
+# Posture keys the agent may report, as gathered by agent.ps1 (Get-SpoorPosture). Anything else
+# is dropped; values are truncated, so a check-in can't bloat the database.
+POSTURE_KEYS = ("utc", "scriptblock", "cmdline", "audit_process", "sysmon", "sysmon_status",
+                "defender_rtp", "ps_version")  # fmt: skip
 
 # Source-address verdicts for enrollment (see classify_source).
 VERIFIED, NAT, MISMATCH, PUBLIC = "verified", "nat", "mismatch", "public"
@@ -166,41 +171,154 @@ def _enroll(db, row, body, source_ip, nat_addresses, resolver, now) -> Enrollmen
         elevated=bool(body.get("elevated")),
         now=now,
     )
-    status, checks = enrollment_checks(agent, body)
+    status, checks = agent_checks(agent, db.get_settings(), now)
     db.set_preflight(target.id, status, checks, now)
     log.info("agent enrolled for target %s (%s, source %s)", target.id, agent.hostname, verdict)
     return Enrollment(agent=agent, secret=secret)
 
 
-def enrollment_checks(agent: Agent, body: dict) -> tuple[str, list[dict]]:
-    """The agent's own view at enrollment, as preflight rows (fuller checks come later)."""
+def _row(cid: str, name: str, status: str, detail: str, fix: str = "") -> dict:
+    icon = {PASS: "✓", WARN: "⚠", FAIL: "✗", INFO: "ℹ"}[status]
+    return {"id": cid, "name": name, "status": status, "detail": detail, "fix": fix, "icon": icon}
 
-    def row(cid: str, name: str, status: str, detail: str, fix: str = "") -> dict:
-        icon = {PASS: "✓", WARN: "⚠", INFO: "ℹ"}[status]
-        return {"id": cid, "name": name, "status": status, "detail": detail, "fix": fix,
-                "icon": icon}  # fmt: skip
 
+def agent_checks(agent: Agent, settings: dict, now: float) -> tuple[str, list[dict]]:
+    """Preflight rows for an agent-mode target, from what its agent last reported.
+
+    Agent mode has no network hops to diagnose from Spoor's side: if the agent checks in, the
+    path works. What's left is how healthy the agent is and whether the telemetry is worth
+    hunting (the same posture checks as agentless preflight).
+    """
+    stale = agent.is_stale(now, settings["agent_poll_max"], settings["agent_stale_polls"])
+    seen = agent.last_seen or agent.enrolled_at
+    reach = f"last check-in {max(0, int(now - seen))} s ago"
+    if agent.latency_ms is not None:
+        reach += f", round trip {agent.latency_ms} ms"
     checks = [
-        row("agent_reach", "Agent reaches Spoor", PASS, f"enrolled from {agent.hostname}"),
-        row(
-            "agent_source",
-            "Source address",
-            PASS if agent.source_verified else INFO,
-            f"verified ({agent.ip})"
-            if agent.source_verified
-            else f"source IP not verifiable (NAT via {agent.source_ip})",
-        ),
-        row(
-            "agent_elevated",
-            "Elevated",
-            PASS if agent.elevated else WARN,
-            f"runs as {agent.run_as}" if agent.elevated else "not elevated",
-            "" if agent.elevated else "Reinstall from an elevated PowerShell.",
-        ),
-        row("agent_ps", "PowerShell", INFO, _text(body, "ps_version", 40) or "unknown"),
-    ]
-    status = PASS if all(c["status"] in (PASS, INFO) for c in checks) else WARN
-    return status, checks
+        _row("agent_reach", "Agent reaches Spoor", WARN if stale else PASS,
+             reach + (" (stale: missed several polls)" if stale else ""),
+             "Is the VM on? Can it reach Spoor on its port? See the agent log in "
+             "%ProgramData%\\Spoor\\logs." if stale else ""),
+        _row("agent_source", "Source address", PASS if agent.source_verified else INFO,
+             f"verified ({agent.ip})" if agent.source_verified
+             else f"source IP not verifiable (NAT via {agent.source_ip})"),
+    ]  # fmt: skip
+    if agent.ip_problem:
+        checks.append(
+            _row("agent_ip", "Agent address", FAIL, agent.ip_problem,
+                 "Steps are held until this is fixed: edit the target's host, or reinstall.")
+        )  # fmt: skip
+    checks.append(
+        _row("agent_elevated", "Elevated", PASS if agent.elevated else WARN,
+             f"runs as {agent.run_as}" if agent.elevated else "not elevated",
+             "" if agent.elevated else "Reinstall from an elevated PowerShell.")
+    )  # fmt: skip
+    if agent.skew_s is not None:
+        skew = agent.skew_s
+        status = PASS if abs(skew) <= CLOCK_SKEW_WARN_S else WARN if abs(skew) <= 300 else FAIL
+        checks.append(
+            _row("clock", "Clock skew", status, f"{-skew:+.0f}s vs Spoor",
+                 "" if status == PASS else "Run w32tm /resync on the target. Beyond 5 minutes "
+                 "Spoor refuses the agent's requests.")
+        )  # fmt: skip
+    posture = agent.posture
+    if posture:
+        checks += _posture_rows(posture, now)
+        checks.append(_row("agent_ps", "PowerShell", INFO, str(posture.get("ps_version") or "?")))
+    else:
+        checks.append(_row("posture", "Logging posture", INFO, "reported at the first check-in"))
+    if any(c["status"] == FAIL for c in checks):
+        overall = FAIL
+    elif any(c["status"] == WARN for c in checks):
+        overall = WARN
+    else:
+        overall = PASS
+    return overall, checks
+
+
+def _posture_rows(posture: dict, now: float) -> list[dict]:
+    from dataclasses import asdict
+
+    rows = [c for c in _posture_checks(posture, now) if c.id != "clock"]  # measured server-side
+    return [asdict(c) | {"icon": c.icon} for c in rows]
+
+
+def address_problem(db: Database, target: Target, ip: str, resolver: Resolver | None) -> str | None:
+    """Why steps must be held for an agent at ``ip``, or None (rule 2 for agent mode)."""
+    if _ip(ip) is None:
+        return f"the agent reported {ip!r}, which is not an IP address"
+    scope = check_host(ip, db.get_settings()["scope_cidrs"], resolver)
+    if not scope.ok:
+        return f"the agent's address {ip} is refused by the scope guard: {scope.reason}"
+    addresses = _target_addresses(target, resolver)
+    if str(_ip(ip)) not in addresses:
+        return (
+            f"the agent now reports {ip}, but the target record is {target.host} "
+            f"({', '.join(sorted(addresses)) or 'unresolved'})"
+        )
+    return None
+
+
+# ---------------------------------------------------------------------- check-in
+def _posture(raw) -> dict:
+    if not isinstance(raw, dict):
+        return {}
+    out: dict = {}
+    for key in POSTURE_KEYS:
+        value = raw.get(key)
+        if isinstance(value, bool) or value is None:
+            out[key] = "" if value is None else str(value)
+        elif isinstance(value, int):
+            out[key] = value
+        else:
+            out[key] = str(value)[:100]
+    return out
+
+
+def checkin(
+    db: Database,
+    agent: Agent,
+    body: dict,
+    *,
+    request_ts: int,
+    resolver: Resolver | None,
+    now: float,
+) -> dict:
+    """Record the agent's posture report and refresh the target's preflight rows."""
+    target = db.get_target(agent.target_id)
+    if target is None:
+        return {"ok": False}
+    ip = _text(body, "ip", 64) or (agent.ip or "")
+    problem = address_problem(db, target, ip, resolver)
+    if problem and problem != agent.ip_problem:
+        log.warning("agent for target %s: %s; holding its steps", target.id, problem)
+    latency = body.get("latency_ms")
+    latency = latency if isinstance(latency, int) and 0 <= latency < 600_000 else None
+    ip_value = _ip(ip)
+    db.record_checkin(
+        agent.id,
+        hostname=_text(body, "hostname") or (agent.hostname or ""),
+        ip=str(ip_value) if ip_value else (agent.ip or ""),
+        os=_text(body, "os") or (agent.os or ""),
+        elevated=bool(body.get("elevated")),
+        posture=_posture(body.get("posture")),
+        latency_ms=latency,
+        skew_s=round(now - request_ts, 1),
+        ip_problem=problem,
+        now=now,
+    )
+    settings = db.get_settings()
+    status, checks = agent_checks(db.agent_by_uid(agent.agent_uid), settings, now)
+    db.set_preflight(target.id, status, checks, now)
+    return {
+        "ok": True,
+        "checkin_s": CHECKIN_EVERY_S,
+        "config": {
+            "poll_min": settings["agent_poll_min"],
+            "poll_max": settings["agent_poll_max"],
+            "expiry_days": settings["agent_expiry_days"],
+        },
+    }
 
 
 # ---------------------------------------------------------------------- poll
@@ -235,6 +353,13 @@ def next_task(
         for s in db.due_steps(now, cleanup_only=settings["paused"])
         if s["target_id"] == target.id and s["channel"] == AGENT_CHANNEL
     ]
+    if not due:
+        return {"tasks": [], "more": False}
+    # Rule 2 for the machine the agent actually runs on: its last reported address must still
+    # be in scope and be the target's address. If not, steps wait (cleanup included, so it is
+    # retried once the address is fixed) rather than run somewhere the user didn't approve.
+    if agent.ip_problem or address_problem(db, target, agent.ip or "", resolver):
+        return {"tasks": [], "more": False, "held": agent.ip_problem or "agent address changed"}
     for i, step in enumerate(due):
         scope = check_host(target.host, settings["scope_cidrs"], resolver)
         if not scope.ok:  # rule 2: re-checked before every execution

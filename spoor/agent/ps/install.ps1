@@ -45,11 +45,8 @@ New-Item -ItemType Directory -Path (Join-Path $Root 'logs') -Force | Out-Null
 . (Join-Path $Root 'agent.ps1') -NoMain   # the agent's signing and HTTP helpers
 
 # 2. Enroll: trade the one-time token for an agent id and secret.
-$spoorHost = ([Uri]$SpoorUrl).Host
 $spoorPort = ([Uri]$SpoorUrl).Port
-$udp = New-Object Net.Sockets.UdpClient
-try { $udp.Connect($spoorHost, $spoorPort); $myIp = $udp.Client.LocalEndPoint.Address.ToString() }
-finally { $udp.Close() }
+$myIp = Get-SpoorLocalIp $SpoorUrl
 $os = Get-CimInstance Win32_OperatingSystem
 $payload = @{
     token      = $EnrollToken

@@ -109,7 +109,7 @@ install  GET  /agent/install.ps1?t=<enroll-token>     -> agent.ps1 (token-gated,
 enroll   POST /agent/v1/enroll      {token, hostname, ip, os, elevated}  -> {agent_id, secret, poll}
 poll     POST /agent/v1/poll        {}                 -> {tasks:[{step_id, technique_id, shell, command}], control}
 result   POST /agent/v1/result      {step_id, status, exit_code, output} -> {ack:true}
-checkin  POST /agent/v1/checkin     {posture...}       -> {ok, config}
+checkin  POST /agent/v1/checkin     {hostname, ip, os, elevated, latency_ms, posture} -> {ok, checkin_s, config}
 ```
 
 - **Enroll** returns a freshly generated **per-agent secret** (32 random bytes, base64). The
@@ -123,6 +123,20 @@ checkin  POST /agent/v1/checkin     {posture...}       -> {ok, config}
   so the installer can tell the secret came from the Spoor that issued the token. Over plain HTTP
   this is trust-on-first-use: someone who can read the token *and* answer faster than Spoor could
   enroll a fake server. The one-hour, single-use token keeps that window small; TLS closes it.
+- **Check-in** at startup and every 10 minutes: hostname, current IP, elevation, the round trip
+  of the previous request, and the same read-only posture probes agentless preflight runs over
+  WinRM (script-block logging, 4688 command lines, Sysmon, Defender). Spoor measures clock skew
+  itself (its clock minus the request timestamp), refreshes the target's preflight rows from the
+  report, and answers with the current poll settings. Unknown posture keys are dropped and values
+  truncated.
+- **Address changes (rule 2 for agent mode).** If a check-in reports an IP that is out of scope or
+  is not the target record's address (DHCP moved the VM, or the agent was copied elsewhere), Spoor
+  **holds** that agent's steps (polls return no tasks and say why) and fails its preflight until
+  the address is right again. Steps are held rather than failed so cleanup still runs once it's
+  fixed. Polls re-check the last reported address against the current scope too, so narrowing
+  the scope takes effect before the next check-in.
+- **Stale**: no contact for 3 × the slowest poll interval. A stale agent's target is not eligible
+  for new campaigns; any poll or check-in makes it fresh again.
 - **Result** posts the outcome of one step. Idempotent on `step_id` (a retried result after a
   dropped response is accepted, not double-counted).
 
@@ -160,6 +174,12 @@ X-Spoor-Sig: hex(HMAC_SHA256(secret, "spoor-resp-v1\n" + timestamp + "\n" + requ
   in-memory nonce cache (TTL = skew window). **It also rejects any request whose timestamp is
   earlier than the server process's start time**, so a restart (which empties the cache) can't
   re-open a replay window: anything signed before the restart is refused outright.
+- **Error paths**: bodies over 64 KB are refused while streaming (before buffering), non-JSON or
+  non-object bodies get 400 after authentication, refusals are unsigned 401s with a reason in the
+  server log, and past 30 failures a minute from one address Spoor answers 429 without logging
+  each. A result is accepted only for a step of the agent's own target that was handed out
+  (`dispatched`); anything else is a no-op. A replaced or removed agent gets a signed `410
+  {"control": "stop"}` on every endpoint.
 - **Comparison** is constant-time everywhere (`hmac.compare_digest` in Python; a byte-wise XOR
   accumulator in PowerShell, never `-eq` on the strings).
 - **Integrity, not confidentiality**: plain HTTP gives integrity and authenticity (nobody can

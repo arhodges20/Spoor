@@ -22,8 +22,8 @@ from spoor.agent.templates import (
 from spoor.config import ConfigError, load_config
 from spoor.generator import CampaignSettings, generate
 from spoor.library import get_library
+from tests.agent_lab import enrolled_agent
 from tests.fake_agent import BadResponse
-from tests.test_agent_slice import TARGET_IP, admin, enrolled_agent, lab_app  # noqa: F401 (fixtures below)  # noqa: F401
 
 ROOT = Path(__file__).resolve().parent.parent
 SINK = "http://192.168.56.2:8000/sink"
@@ -58,7 +58,7 @@ def test_replay_guard_freshness_and_process_start_floor():
     assert guard.remember("b" * 32, nonce, now=1200)  # per agent
 
 
-def test_signed_requests_are_checked(admin, lab_app, clock):  # noqa: F811
+def test_signed_requests_are_checked(admin, lab_app, clock):
     _, agent = enrolled_agent(lab_app, admin, clock)
     ok = agent.signed("/agent/v1/poll", {})
     assert ok[0] == 200
@@ -101,7 +101,7 @@ def test_signed_requests_are_checked(admin, lab_app, clock):  # noqa: F811
     agent.agent_id = real
 
 
-def test_responses_are_bound_to_the_request_nonce(admin, lab_app, clock):  # noqa: F811
+def test_responses_are_bound_to_the_request_nonce(admin, lab_app, clock):
     _, agent = enrolled_agent(lab_app, admin, clock)
     nonce = secrets.token_hex(16)
     _, _, r = agent.signed("/agent/v1/poll", {}, nonce=nonce)
@@ -113,7 +113,7 @@ def test_responses_are_bound_to_the_request_nonce(admin, lab_app, clock):  # noq
     agent._verify(r, agent.secret, nonce)  # the genuine pairing verifies
 
 
-def test_replaced_agent_is_told_to_stop(admin, lab_app, clock):  # noqa: F811
+def test_replaced_agent_is_told_to_stop(admin, lab_app, clock):
     tid, old = enrolled_agent(lab_app, admin, clock)
     enrolled_agent(lab_app, admin, clock)  # reinstalled on another target record
     db = lab_app.state.db
@@ -121,7 +121,7 @@ def test_replaced_agent_is_told_to_stop(admin, lab_app, clock):  # noqa: F811
     assert old.poll() == "stop"
 
 
-def test_oversized_and_malformed_bodies(admin, lab_app, clock):  # noqa: F811
+def test_oversized_and_malformed_bodies(admin, lab_app, clock):
     _, agent = enrolled_agent(lab_app, admin, clock)
     status, _, _ = agent.signed("/agent/v1/poll", {"pad": "x" * 70_000}, verify=False)
     assert status == 413

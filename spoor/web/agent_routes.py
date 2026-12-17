@@ -79,10 +79,17 @@ def signed_json(
 
 
 async def read_body(request: Request) -> bytes:
-    body = await request.body()
-    if len(body) > MAX_BODY:
+    """The request body, refusing anything over MAX_BODY without buffering it all first."""
+    declared = request.headers.get("content-length", "")
+    if declared and (not declared.isdigit() or int(declared) > MAX_BODY):
         raise HTTPException(413, "request too large")
-    return body
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_BODY:
+            raise HTTPException(413, "request too large")
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def parse_json(body: bytes) -> dict:
@@ -106,6 +113,7 @@ class Signed:
     agent: Agent
     key: bytes
     nonce: str
+    timestamp: int
     data: dict
     now: float
 
@@ -121,6 +129,10 @@ async def verify_signed(request: Request) -> Signed:
     body = await read_body(request)
 
     def deny(reason: str) -> HTTPException:
+        # Unsigned on purpose: a refusal carries no task. Past a few failures a minute from
+        # one address, stop logging each one (and slow the sender down).
+        if not state.agent_failure_limiter.allow(client_ip(request)):
+            return HTTPException(429, "slow down")
         log.warning("agent request refused from %s: %s", client_ip(request), reason)
         return HTTPException(401, reason)
 
@@ -138,7 +150,8 @@ async def verify_signed(request: Request) -> Signed:
         raise deny("bad signature")
     if not state.replay_guard.remember(uid, nonce, now):
         raise deny("replayed nonce")
-    return Signed(agent=agent, key=key, nonce=nonce, data=parse_json(body), now=now)
+    data = parse_json(body)
+    return Signed(agent=agent, key=key, nonce=nonce, timestamp=int(ts), data=data, now=now)
 
 
 # ---------------------------------------------------------------------- install + enroll
@@ -222,6 +235,23 @@ async def poll(request: Request) -> Response:
         signed.agent,
         allowlist=state.agent_allowlist,
         sink_url=state.config.sink_url,
+        resolver=state.resolver,
+        now=signed.now,
+    )
+    return signed_json(signed.key, signed.nonce, payload, signed.now)
+
+
+@router.post("/v1/checkin")
+async def checkin(request: Request) -> Response:
+    signed = await verify_signed(request)
+    state = request.app.state
+    if signed.agent.status in ("replaced", "removed"):
+        return signed_json(signed.key, signed.nonce, {"control": "stop"}, signed.now, 410)
+    payload = service.checkin(
+        state.db,
+        signed.agent,
+        signed.data,
+        request_ts=signed.timestamp,
         resolver=state.resolver,
         now=signed.now,
     )

@@ -177,15 +177,27 @@ class Scheduler:
     def eligible_targets(self, settings: dict) -> list:
         """Targets with a passing preflight that are in scope right now.
 
-        An agent-mode target also needs a working (enrolled, not removed) agent.
+        An agent-mode target also needs a working agent: enrolled, not removed, checking in
+        (not stale), and at the target's address (a problem there fails its preflight).
         """
         return [
             t
             for t in self.db.list_targets()
             if t.preflight_status in ELIGIBLE_PREFLIGHT
             and check_host(t.host, settings["scope_cidrs"], self.resolver).ok
-            and (not t.is_agent or self.db.current_agent(t.id) is not None)
+            and (not t.is_agent or self.agent_ready(t.id, settings))
         ]
+
+    def agent_ready(self, target_id: int, settings: dict) -> bool:
+        agent = self.db.current_agent(target_id)
+        return (
+            agent is not None
+            and agent.status == "active"
+            and not agent.ip_problem
+            and not agent.is_stale(
+                self.clock(), settings["agent_poll_max"], settings["agent_stale_polls"]
+            )
+        )
 
     def plan_campaign(self, seed: int | None = None, target_id: int | None = None) -> Plan:
         settings = self.db.get_settings()

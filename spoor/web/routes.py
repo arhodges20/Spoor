@@ -433,7 +433,24 @@ def target_delete(request: Request, target_id: int):
             err=f"This target still has {pending} pending cleanup step(s). Let them finish "
             "(or use the kill switch) before deleting it.",
         )
+    agent = s.db.current_agent(target_id)
+    settings = s.db.get_settings()
+    if agent and not agent.is_stale(
+        s.clock(), settings["agent_poll_max"], settings["agent_stale_polls"]
+    ):
+        return redirect(
+            "/targets",
+            err="Uninstall the agent first, so it removes itself (task, files and account). "
+            "You can delete the target once it has, or if the machine is gone for good.",
+        )
     s.db.delete_target(target_id)
+    if agent:
+        return redirect(
+            "/targets",
+            ok=f"Target deleted. Its agent wasn't responding; if the machine comes back, the "
+            f"agent removes itself after {settings['agent_expiry_days']} days without reaching "
+            "Spoor (or run Uninstall-SpoorAgent.ps1 there).",
+        )
     return redirect("/targets", ok="Target deleted.")
 
 
@@ -447,9 +464,16 @@ def agent_context(request: Request, t) -> dict:
     pending = s.db.pending_enrollment(t.id, now)
     agent = s.db.current_agent(t.id)
     last = s.db.last_enrollment(t.id)
+    # "Agent removed" stays on the page until a newer install command is created.
+    removed = None if agent else s.db.last_agent(t.id, status="removed")
+    if removed and last and last["created_at"] > removed.enrolled_at:
+        removed = None
     return {
         "target": t,
         "agent": agent,
+        "uninstalling": bool(agent and agent.status == "uninstalling"),
+        "cleanups_left": s.db.open_cleanup_count(t.id) if agent else 0,
+        "removed": removed,
         "stale": bool(
             agent and agent.is_stale(now, settings["agent_poll_max"], settings["agent_stale_polls"])
         ),
@@ -509,6 +533,33 @@ def token_redirect(request: Request, target_id: int, token: str, next_path: str 
         path=f"/targets/{target_id}/agent",
     )
     return response
+
+
+@router.post("/targets/{target_id}/agent/uninstall")
+def agent_uninstall(request: Request, target_id: int):
+    """Run the target's pending cleanup now, then have the agent remove itself."""
+    from ..agent import service
+
+    s = state(request)
+    t = s.db.get_target(target_id)
+    if t is None or not t.is_agent:
+        raise HTTPException(status_code=404)
+    agent = s.db.current_agent(target_id)
+    if agent is None:
+        return redirect(f"/targets/{target_id}/agent", err="There is no agent to uninstall.")
+    if agent.status != "uninstalling":
+        done = service.begin_uninstall(s.db, agent, s.clock())
+        message = (
+            f"Uninstalling. {done['cleanup']} cleanup step(s) run first"
+            if done["cleanup"]
+            else "Uninstalling"
+        )
+        return redirect(
+            f"/targets/{target_id}/agent",
+            ok=f"{message}; then the agent removes its task, files and account at its next "
+            "check-in.",
+        )
+    return redirect(f"/targets/{target_id}/agent")
 
 
 @router.get("/targets/{target_id}/agent/status", response_class=HTMLResponse)

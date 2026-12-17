@@ -542,19 +542,36 @@ class Database:
             (due_at, error, step_id),
         )
 
-    def abort_pending_attacks(self, now: float) -> int:
-        """Kill switch: cancel every pending attack/noise step. Cleanup is left alone."""
+    def abort_pending_attacks(
+        self, now: float, target_id: int | None = None, reason: str = "kill switch"
+    ) -> int:
+        """Kill switch (or one agent's uninstall): cancel pending attack/noise steps.
+
+        Cleanup is left alone. ``target_id`` limits it to one target.
+        """
+        where, args = "status='pending' AND is_cleanup=0", [now, reason]
+        if target_id is not None:
+            where += " AND target_id=?"
+            args.append(target_id)
         return self.execute(
-            "UPDATE steps SET status='aborted', finished_at=?, error='kill switch' "
-            "WHERE status='pending' AND is_cleanup=0",
-            (now,),
+            f"UPDATE steps SET status='aborted', finished_at=?, error=? WHERE {where}", args
         )
 
-    def expedite_cleanup(self, now: float) -> int:
-        """Kill switch: make every pending cleanup step due right now."""
-        return self.execute(
-            "UPDATE steps SET due_at=? WHERE status='pending' AND is_cleanup=1", (now,)
-        )
+    def expedite_cleanup(self, now: float, target_id: int | None = None) -> int:
+        """Make pending cleanup steps due right now (all targets, or one)."""
+        where, args = "status='pending' AND is_cleanup=1", [now]
+        if target_id is not None:
+            where += " AND target_id=?"
+            args.append(target_id)
+        return self.execute(f"UPDATE steps SET due_at=? WHERE {where}", args)
+
+    def open_cleanup_count(self, target_id: int) -> int:
+        """Cleanup steps for a target that haven't finished (pending or dispatched)."""
+        return self.query_one(
+            "SELECT COUNT(*) AS n FROM steps WHERE target_id=? AND is_cleanup=1 "
+            "AND status IN ('pending','dispatched')",
+            (target_id,),
+        )["n"]
 
     def step_by_token(self, token: str) -> dict | None:
         return self.query_one(
@@ -711,6 +728,15 @@ class Database:
             "ORDER BY id DESC LIMIT 1",
             (target_id,),
         )
+        return Agent(**row) if row else None
+
+    def last_agent(self, target_id: int, status: str | None = None) -> Agent | None:
+        """The target's most recent agent (optionally with a given status), working or not."""
+        sql, args = "SELECT * FROM agents WHERE target_id=?", [target_id]
+        if status:
+            sql += " AND status=?"
+            args.append(status)
+        row = self.query_one(sql + " ORDER BY id DESC LIMIT 1", args)
         return Agent(**row) if row else None
 
     def agent_secret(self, agent: Agent) -> bytes:

@@ -224,12 +224,20 @@ async def enroll(request: Request) -> Response:
 
 
 # ---------------------------------------------------------------------- poll + result
+def gone(signed: Signed) -> Response:
+    """For an agent Spoor no longer uses. A removed one is (again) told to uninstall itself,
+    in case the first answer was lost; a replaced one only stops, because a newer agent on the
+    same machine now owns the scheduled task and the folder."""
+    control = "uninstall" if signed.agent.status == "removed" else "stop"
+    return signed_json(signed.key, signed.nonce, {"control": control}, signed.now, 410)
+
+
 @router.post("/v1/poll")
 async def poll(request: Request) -> Response:
     signed = await verify_signed(request)
     state = request.app.state
     if signed.agent.status in ("replaced", "removed"):
-        return signed_json(signed.key, signed.nonce, {"control": "stop"}, signed.now, 410)
+        return gone(signed)
     payload = service.next_task(
         state.db,
         signed.agent,
@@ -246,7 +254,7 @@ async def checkin(request: Request) -> Response:
     signed = await verify_signed(request)
     state = request.app.state
     if signed.agent.status in ("replaced", "removed"):
-        return signed_json(signed.key, signed.nonce, {"control": "stop"}, signed.now, 410)
+        return gone(signed)
     payload = service.checkin(
         state.db,
         signed.agent,
@@ -263,7 +271,7 @@ async def result(request: Request) -> Response:
     signed = await verify_signed(request)
     state = request.app.state
     if signed.agent.status in ("replaced", "removed"):
-        return signed_json(signed.key, signed.nonce, {"control": "stop"}, signed.now, 410)
+        return gone(signed)
     payload = service.record_result(state.db, signed.agent, signed.data, signed.now)
     code = 200 if payload.get("ack") else 404
     return signed_json(signed.key, signed.nonce, payload, signed.now, code)

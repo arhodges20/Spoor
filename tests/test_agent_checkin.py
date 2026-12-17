@@ -206,17 +206,24 @@ def test_unknown_outcome_counts_as_a_failure(admin, lab_app, clock):
     assert db.get_step(task["step_id"])["status"] == "failed"
 
 
-def test_removed_agents_are_told_to_stop_everywhere(admin, lab_app, clock):
+def test_removed_and_replaced_agents_are_turned_away_everywhere(admin, lab_app, clock):
     db = lab_app.state.db
     tid, agent = enrolled_agent(lab_app, admin, clock)
-    db.set_agent_status(db.current_agent(tid).id, "removed")
-    for path in ("/agent/v1/poll", "/agent/v1/checkin", "/agent/v1/result"):
-        status, data, _ = agent.signed(path, {})
-        assert status == 410 and data == {"control": "stop"}, path
+    agent_id = db.current_agent(tid).id
+    for status_value, control in (("removed", "uninstall"), ("replaced", "stop")):
+        db.set_agent_status(agent_id, status_value)
+        for path in ("/agent/v1/poll", "/agent/v1/checkin", "/agent/v1/result"):
+            status, data, _ = agent.signed(path, {})
+            assert status == 410 and data == {"control": control}, (status_value, path)
 
 
 def test_deleting_the_target_revokes_the_agent(admin, lab_app, clock):
     tid, agent = enrolled_agent(lab_app, admin, clock)
+    r = admin.post(f"/targets/{tid}/delete", follow_redirects=False)
+    assert lab_app.state.db.get_target(tid) is not None  # refused: uninstall it first
+    assert "Uninstall" in admin.get(r.headers["location"]).text
+    clock.advance(3 * 20 + 1)  # the machine is gone: the agent went stale
     admin.post(f"/targets/{tid}/delete")
+    assert lab_app.state.db.get_target(tid) is None
     status, _, r = agent.signed("/agent/v1/poll", {}, verify=False)
     assert status == 401 and json.loads(r.text)["detail"] == "unknown agent"

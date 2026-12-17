@@ -25,6 +25,14 @@
 
       {% include "_agent_status.html" %}
 
+      {% if agent and not uninstalling %}
+      <form method="post" action="/targets/{{ target.id }}/agent/uninstall"
+            data-confirm="Pending attack steps for {{ target.name }} are cancelled and its pending cleanup runs now. Then the agent removes its scheduled task, files and the spoor-agent account."
+            data-confirm-title="Uninstall the agent?" data-confirm-ok="Uninstall agent" data-confirm-variant="danger">
+        <button type="submit" class="btn btn-ghost btn-sm danger">{{ ui.icon("trash") }} Uninstall agent</button>
+      </form>
+      {% endif %}
+
       <details class="mt-2" {% if not pending and not agent %}open{% endif %}>
         <summary class="btn btn-secondary btn-sm">{{ ui.icon("refresh") }} {{ 'New install command' if pending or agent else 'Create install command' }}</summary>
         <form method="post" action="/targets/{{ target.id }}/agent/token" class="row mt-4">

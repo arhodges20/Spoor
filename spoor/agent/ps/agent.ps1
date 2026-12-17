@@ -42,6 +42,13 @@ $SpoorLogMaxBytes = 256KB
 $SpoorLogKeep = 5
 $SpoorDpapiEntropy = [Text.Encoding]::UTF8.GetBytes('spoor-agent-v1')
 
+# Loop state (Start-SpoorAgent resets these; defaults keep the functions usable on their own).
+$SpoorLastRttMs = $null      # round trip of the last request, reported at check-in
+$SpoorCheckinEvery = 600     # seconds; Spoor may change it
+$SpoorNextCheckin = 0
+$SpoorLastWrite = 0          # last time last-contact.txt was written
+$SpoorTaskCount = 0
+
 # Placeholder character classes. Keep in sync with spoor/agent/templates.py.
 $SpoorPlaceholderClass = @{
     name = '[A-Za-z0-9]{4,32}'
@@ -608,6 +615,11 @@ function Get-SpoorAccountName {
     catch { "$env:USERDOMAIN\$env:USERNAME" }   # off Windows (the Pester tests run on Linux too)
 }
 
+function Get-SpoorOsName {
+    try { $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop; "$($os.Caption) $($os.Version)" }
+    catch { '' }
+}
+
 function Test-SpoorElevated {
     $principal = New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())
     $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -636,20 +648,34 @@ function Get-SpoorPosture {
     $p
 }
 
+function Test-SpoorControl($Response) {
+    # $true if Spoor told this agent to go away: uninstall itself (UI "Uninstall agent"), or
+    # just stop (replaced by a newer install on this machine, which owns the task now).
+    $control = if ($Response.Data.PSObject.Properties['control']) { [string]$Response.Data.control } else { '' }
+    if ($control -ceq 'uninstall') {
+        Invoke-SpoorSelfUninstall 'requested by Spoor'
+        return $true
+    }
+    if ($Response.Status -eq 410 -or $control -ceq 'stop') {
+        Write-SpoorLog 'Spoor says this agent was replaced; stopping'
+        return $true
+    }
+    $false
+}
+
 function Invoke-SpoorCheckin {
     # Report health and logging posture; Spoor answers with the current poll settings.
-    $os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
     $payload = @{
         hostname   = $env:COMPUTERNAME
         ip         = Get-SpoorLocalIp $script:SpoorConfig.url
-        os         = if ($os) { "$($os.Caption) $($os.Version)" } else { '' }
+        os         = Get-SpoorOsName
         elevated   = [bool](Test-SpoorElevated)
         latency_ms = $script:SpoorLastRttMs
         posture    = Get-SpoorPosture
     }
     $r = Invoke-SpoorSigned '/agent/v1/checkin' $payload
     Set-SpoorLastContact (Get-SpoorNow)
-    if ($r.Status -eq 410) { return 'stop' }
+    if (Test-SpoorControl $r) { return 'stop' }
     if ($r.Data.PSObject.Properties['config']) {
         foreach ($k in 'poll_min', 'poll_max', 'expiry_days') {
             if ($r.Data.config.PSObject.Properties[$k]) { $script:SpoorConfig.$k = $r.Data.config.$k }
@@ -664,11 +690,7 @@ function Invoke-SpoorPoll {
     # One poll. Returns 'stop', 'more' (poll again now) or 'idle'.
     $r = Invoke-SpoorSigned '/agent/v1/poll' @{}
     Set-SpoorLastContact (Get-SpoorNow)
-    if ($r.Status -eq 410) { Write-SpoorLog 'Spoor says this agent was replaced or removed; stopping'; return 'stop' }
-    if ($r.Data.PSObject.Properties['control'] -and $r.Data.control -ceq 'uninstall') {
-        Invoke-SpoorSelfUninstall 'requested by Spoor'
-        return 'stop'
-    }
+    if (Test-SpoorControl $r) { return 'stop' }
     if ($r.Data.PSObject.Properties['held']) { Write-SpoorLog "Spoor is holding steps: $($r.Data.held)" }
     foreach ($task in @($r.Data.tasks)) { if ($task) { Invoke-SpoorTask $task } }
     if ($r.Data.more) { return 'more' }

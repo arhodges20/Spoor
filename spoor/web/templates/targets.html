@@ -32,7 +32,8 @@
           <td class="hide-sm">
             {% if t.is_agent %}
               <span class="tag">Agent</span>
-              {% if ag.agent and ag.stale %}<span class="faint small">stale</span>
+              {% if ag.agent and ag.agent.status == 'uninstalling' %}<a class="small" href="/targets/{{ t.id }}/agent">uninstalling</a>
+              {% elif ag.agent and ag.stale %}<span class="faint small">stale</span>
               {% elif ag.agent %}<span class="faint small">seen {{ ag.agent.last_seen|ts }}</span>
               {% elif ag.waiting %}<a class="small" href="/targets/{{ t.id }}/agent">waiting for check-in</a>
               {% else %}<a class="small" href="/targets/{{ t.id }}/agent">not installed</a>{% endif %}
@@ -51,6 +52,13 @@
               <div class="menu-list" role="menu">
                 {% if t.is_agent %}
                 <a role="menuitem" href="/targets/{{ t.id }}/agent">{{ ui.icon("terminal") }} {{ 'Reinstall agent' if ag.agent else 'Install agent' }}</a>
+                {% if ag.agent and ag.agent.status == 'active' %}
+                <form method="post" action="/targets/{{ t.id }}/agent/uninstall"
+                      data-confirm="Pending attack steps for {{ t.name }} are cancelled and its pending cleanup runs now. Then the agent removes its scheduled task, files and the spoor-agent account."
+                      data-confirm-title="Uninstall the agent?" data-confirm-ok="Uninstall agent" data-confirm-variant="danger">
+                  <button type="submit" role="menuitem">{{ ui.icon("trash") }} Uninstall agent</button>
+                </form>
+                {% endif %}
                 {% else %}
                 <button type="button" role="menuitem" hx-post="/targets/{{ t.id }}/preflight" hx-target="#preflight-{{ t.id }}" hx-swap="outerHTML">{{ ui.icon("refresh") }} Run preflight</button>
                 {% endif %}

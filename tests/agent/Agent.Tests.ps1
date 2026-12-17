@@ -33,6 +33,11 @@ BeforeAll {
     $script:Vectors = Get-Content -Raw (Join-Path $PSScriptRoot 'vectors.json') | ConvertFrom-Json
     $script:Key = [Text.Encoding]::ASCII.GetBytes($Vectors.key)
     $script:Allow = ConvertTo-SpoorAllowlist $SpoorAllowlistJson
+    # Dot-sourcing put the agent's loop state in this block's scope; its functions read it as
+    # $script:..., so give the test file's script scope the same defaults.
+    foreach ($name in 'SpoorLastRttMs', 'SpoorCheckinEvery', 'SpoorNextCheckin', 'SpoorLastWrite', 'SpoorTaskCount') {
+        Set-Variable -Scope Script -Name $name -Value (Get-Variable -Name $name -ValueOnly)
+    }
 
     function Get-Utf8([string] $Text) { , [Text.Encoding]::UTF8.GetBytes($Text) }
 }
@@ -194,9 +199,43 @@ Describe 'Polling and lifecycle' {
         Mock Invoke-SpoorTask { }
     }
 
-    It 'stops when Spoor says the agent was replaced or removed (410)' {
+    It 'stops, without uninstalling, when a newer install replaced it (410 stop)' {
         Mock Invoke-SpoorSigned { @{ Status = 410; Data = [pscustomobject]@{ control = 'stop' } } }
         Invoke-SpoorPoll | Should -Be 'stop'
+        Should -Invoke Invoke-SpoorSelfUninstall -Times 0 -Exactly
+    }
+
+    It 'uninstalls itself when it was removed in Spoor (410 uninstall, e.g. a lost first answer)' {
+        Mock Invoke-SpoorSigned { @{ Status = 410; Data = [pscustomobject]@{ control = 'uninstall' } } }
+        Invoke-SpoorPoll | Should -Be 'stop'
+        Should -Invoke Invoke-SpoorSelfUninstall -Times 1 -Exactly
+    }
+
+    It 'obeys the same controls on check-in' {
+        Mock Get-SpoorLocalIp { '192.168.56.11' }
+        Mock Get-SpoorPosture { @{} }
+        Mock Get-SpoorOsName { 'Windows 11 Pro 10.0.22631' }
+        Mock Test-SpoorElevated { $true }
+        $script:SpoorConfig = [pscustomobject]@{ url = 'http://192.168.56.2:8000' }
+        Mock Invoke-SpoorSigned { @{ Status = 410; Data = [pscustomobject]@{ control = 'uninstall' } } }
+        Invoke-SpoorCheckin | Should -Be 'stop'
+        Should -Invoke Invoke-SpoorSelfUninstall -Times 1 -Exactly
+    }
+
+    It 'applies the poll settings Spoor returns at check-in' {
+        Mock Get-SpoorLocalIp { '192.168.56.11' }
+        Mock Get-SpoorPosture { @{} }
+        Mock Get-SpoorOsName { 'Windows 11 Pro 10.0.22631' }
+        Mock Test-SpoorElevated { $true }
+        $script:SpoorCheckinEvery = 600
+        $script:SpoorConfig = [pscustomobject]@{ url = 'http://192.168.56.2:8000'; poll_min = 10; poll_max = 20; expiry_days = 7 }
+        Mock Invoke-SpoorSigned {
+            @{ Status = 200; Data = [pscustomobject]@{ ok = $true; checkin_s = 600
+               config = [pscustomobject]@{ poll_min = 30; poll_max = 45; expiry_days = 3 } } }
+        }
+        Invoke-SpoorCheckin | Should -Be 'ok'
+        $script:SpoorConfig.poll_max | Should -Be 45
+        $script:SpoorConfig.expiry_days | Should -Be 3
     }
 
     It 'uninstalls itself when Spoor asks' {

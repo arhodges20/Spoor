@@ -59,6 +59,7 @@ class FakeAgent:
         self.allowlist: dict = {}
         self.ran: list[dict] = []
         self.refused: list[dict] = []
+        self.uninstalled = False  # set when Spoor sends control: uninstall
 
     # ------------------------------------------------------------------ install + enroll
     def install(self, install_command: str) -> str:
@@ -191,6 +192,9 @@ class FakeAgent:
     def poll(self) -> str:
         """One poll; runs what it's given. Returns 'stop', 'more' or 'idle'."""
         status, data, _ = self.signed("/agent/v1/poll", {})
+        if data.get("control") == "uninstall":  # Test-SpoorControl in agent.ps1
+            self.uninstalled = True
+            return "stop"
         if status == 410:
             return "stop"
         assert status == 200, data

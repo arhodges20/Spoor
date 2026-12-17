@@ -227,10 +227,23 @@ Reuses `spoor/scope.py`. Tests cover the verified, NAT, mismatched-private and p
 - **Kill switch**: aborts pending steps and runs pending cleanups immediately, same as agentless.
   The next poll returns the cleanup steps (and a `control: "killed"` hint so the agent can quiet
   its loop).
-- **Uninstall** (UI button or `scripts/Uninstall-SpoorAgent.ps1`): queues any pending cleanups
-  **first**, then an `uninstall` control step. The agent removes the scheduled task, the
-  `%ProgramData%\Spoor` tree and the `spoor-agent` account, then exits. The server marks the agent
-  `removed`.
+- **Uninstall** (UI button on the agent page and the Targets menu): cancels the target's pending
+  attack steps (`aborted`, "agent uninstalled"), makes its pending cleanup due now and marks the
+  agent `uninstalling`. Polls then hand out only cleanup (even while paused) with `more: true`, and
+  once no cleanup is open the next poll answers `control: "uninstall"`: the agent runs
+  `Uninstall-SpoorAgent.ps1` from a one-shot SYSTEM task (removing the scheduled task, the
+  `%ProgramData%\Spoor` tree and the `spoor-agent` account) and exits. Spoor marks it `removed`
+  and answers any later request with `410 {"control": "uninstall"}` in case the first answer was
+  lost; a *replaced* agent (a newer install on the same machine owns the task now) gets `410
+  {"control": "stop"}` instead. If the agent's address is held by the scope guard, its cleanup
+  can't run there: those steps are failed with the reason (visible in the answer key) and the
+  agent is still told to remove itself. `scripts/Uninstall-SpoorAgent.ps1` does the same removal
+  by hand.
+- **Deleting a target** with a working (not stale) agent is refused: uninstall first, so nothing
+  is orphaned. If the agent is stale (the machine is gone), delete is allowed and the page says the
+  agent removes itself after `agent_expiry_days` without contact if the machine ever returns.
+- **Offline**: an agent's pending cleanup is never skipped (rule 6); a cleanup handed out with no
+  result for 10 minutes goes back in the queue, exactly as for agentless steps.
 - **Self-expiry**: if the agent can't reach Spoor for **7 days** (configurable
   `agent_expiry_days`), it uninstalls itself. This guarantees no orphaned implant outlives a lab.
 - **Known Spoor infrastructure** (documented in `docs/TARGET_SETUP.md` so hunters can tell

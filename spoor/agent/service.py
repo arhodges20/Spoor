@@ -348,18 +348,22 @@ def next_task(
         return {"tasks": [], "more": False}
 
     settings = db.get_settings()
+    uninstalling = agent.status == "uninstalling"
     due = [
         s
-        for s in db.due_steps(now, cleanup_only=settings["paused"])
+        for s in db.due_steps(now, cleanup_only=settings["paused"] or uninstalling)
         if s["target_id"] == target.id and s["channel"] == AGENT_CHANNEL
     ]
-    if not due:
-        return {"tasks": [], "more": False}
     # Rule 2 for the machine the agent actually runs on: its last reported address must still
     # be in scope and be the target's address. If not, steps wait (cleanup included, so it is
     # retried once the address is fixed) rather than run somewhere the user didn't approve.
-    if agent.ip_problem or address_problem(db, target, agent.ip or "", resolver):
-        return {"tasks": [], "more": False, "held": agent.ip_problem or "agent address changed"}
+    held = agent.ip_problem or address_problem(db, target, agent.ip or "", resolver)
+    if uninstalling and (held or not due):
+        return _finish_uninstall(db, agent, target, held, now)
+    if not due:
+        return {"tasks": [], "more": False}
+    if held:
+        return {"tasks": [], "more": False, "held": held}
     for i, step in enumerate(due):
         scope = check_host(target.host, settings["scope_cidrs"], resolver)
         if not scope.ok:  # rule 2: re-checked before every execution
@@ -396,8 +400,41 @@ def next_task(
             "timeout": int(DEFAULT_TIMEOUT),
             # v0.2: "source" will name a beachhead/pivot host relaying this task.
         }
-        return {"tasks": [task], "more": len(due) > i + 1}
+        # While uninstalling, ask the agent to poll again straight away: the uninstall
+        # instruction follows the last cleanup.
+        return {"tasks": [task], "more": len(due) > i + 1 or uninstalling}
     return {"tasks": [], "more": False}
+
+
+def begin_uninstall(db: Database, agent: Agent, now: float) -> dict:
+    """UI "Uninstall agent": cancel pending attacks, run pending cleanup now, then remove.
+
+    The agent keeps polling while its target's cleanup runs (even when Spoor is paused, as
+    always for cleanup); once none is left, its next poll gets ``control: uninstall``.
+    """
+    aborted = db.abort_pending_attacks(now, agent.target_id, reason="agent uninstalled")
+    expedited = db.expedite_cleanup(now, agent.target_id)
+    db.set_agent_status(agent.id, "uninstalling")
+    log.info("agent for target %s: uninstalling after %s cleanup step(s)", agent.target_id,
+             expedited)  # fmt: skip
+    return {"aborted": aborted, "cleanup": expedited}
+
+
+def _finish_uninstall(db: Database, agent: Agent, target: Target, held: str | None, now: float):
+    if held:
+        # The agent is somewhere the scope guard won't let Spoor run commands, so its cleanup
+        # can't run. Removing Spoor's own agent is still the right thing to do; the answer key
+        # records which cleanups didn't happen.
+        db.execute(
+            "UPDATE steps SET status='failed', finished_at=?, error=? "
+            "WHERE target_id=? AND is_cleanup=1 AND status='pending'",
+            (now, f"not run: {held}; the agent was uninstalled", target.id),
+        )
+    if db.open_cleanup_count(target.id):
+        return {"tasks": [], "more": False}  # a cleanup is still out on the agent
+    db.set_agent_status(agent.id, "removed")
+    log.info("agent for target %s told to uninstall itself", target.id)
+    return {"tasks": [], "more": False, "control": "uninstall"}
 
 
 # ---------------------------------------------------------------------- result

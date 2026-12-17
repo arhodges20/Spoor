@@ -39,8 +39,7 @@ def ps_file(name: str) -> bytes:
 
 
 def spoor_url(request: Request) -> str:
-    config = request.app.state.config
-    return f"http://{config.advertise_host}:{config.port}"
+    return request.app.state.config.base_url
 
 
 def install_command(base_url: str, token: str) -> str:

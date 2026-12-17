@@ -1,5 +1,6 @@
 """Agent protocol: request/response signing, freshness, replay, and the template verifier."""
 
+import importlib.util
 import json
 import re
 import secrets
@@ -11,11 +12,14 @@ from spoor.agent import protocol
 from spoor.agent.protocol import ReplayGuard, request_mac, response_mac
 from spoor.agent.templates import (
     PLACEHOLDER_CLASSES,
+    SINK_URL_PATTERN,
+    SINK_URL_RE,
     allowlist_block,
     build_allowlist,
     check_command,
     template_pattern,
 )
+from spoor.config import ConfigError, load_config
 from spoor.generator import CampaignSettings, generate
 from spoor.library import get_library
 from tests.fake_agent import BadResponse
@@ -258,3 +262,88 @@ def test_placeholder_classes_match_the_powershell_agent():
     agent = (ROOT / "spoor" / "agent" / "ps" / "agent.ps1").read_text(encoding="utf-8")
     for name, cls in PLACEHOLDER_CLASSES.items():
         assert f"{name:<4} = '{cls}'" in agent or f"{name} = '{cls}'" in agent, name
+    sink = re.search(r"^\$SpoorSinkUrlPattern = '(.*)'$", agent, re.M).group(1)
+    assert sink == SINK_URL_PATTERN
+
+
+def load_generator_script():
+    spec = importlib.util.spec_from_file_location(
+        "gen_agent_allowlist", ROOT / "scripts" / "gen_agent_allowlist.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_shared_test_vectors_are_up_to_date():
+    """tests/agent/vectors.json feeds the Pester tests; it must match the Python verdicts."""
+    expected = load_generator_script().vectors_json()
+    actual = (ROOT / "tests" / "agent" / "vectors.json").read_text(encoding="utf-8")
+    assert actual == expected, "run: python scripts/gen_agent_allowlist.py"
+
+
+def test_vectors_cover_every_injection_kind_and_both_verdicts():
+    vectors = json.loads((ROOT / "tests" / "agent" / "vectors.json").read_text(encoding="utf-8"))
+    whys = {c["why"] for c in vectors["commands"]}
+    assert {"semicolon", "subexpression", "backticks", "extra-arg", "newline"} <= whys
+    assert {"other-sink", "unsafe-sink", "wrong-shell", "unknown-technique"} <= whys
+    assert any(c["ok"] for c in vectors["commands"])
+    assert {c["ok"] for c in vectors["sink_urls"]} == {True, False}
+
+
+# ---------------------------------------------------------------------- the sink URL
+@pytest.mark.parametrize(
+    "url,ok",
+    [
+        ("http://192.168.56.2:8000/sink", True),
+        ("http://[fd00::5]:8000/sink", True),
+        ('http://192.168.56.2:8000/sink"', False),
+        ("http://192.168.56.2:8000/sink;calc", False),
+        ("http://192.168.56.2:8000/sink?x=1", False),
+        ("http://192.168.56.2:8000/$(calc)", False),
+    ],
+)
+def test_an_unsafe_sink_url_refuses_every_sink_command(url, ok):
+    allow, step = sample(lambda t: "@@sink@@" in t)
+    command = step.command.replace(SINK, url.rstrip("/"))
+    assert (verify(allow, step, command, sink_url=url) is None) is ok
+
+
+def test_generated_names_always_fit_the_name_class():
+    from spoor.generator import _NAME_PREFIX, _NAME_SUFFIX
+
+    name_re = re.compile(PLACEHOLDER_CLASSES["name"])
+    for prefix in _NAME_PREFIX:
+        for suffix in _NAME_SUFFIX:
+            for digits in ("10", "99"):
+                assert name_re.fullmatch(prefix + suffix + digits), prefix + suffix
+
+
+@pytest.mark.parametrize(
+    "host,ok",
+    [
+        ("192.168.56.2", True),
+        ("spoor.lab.local", True),
+        ("fd00::5", True),
+        ("http://192.168.56.2", False),
+        ("192.168.56.2:8000", False),
+        ("fe80::1%eth0", False),
+        ("192.168.56.2/sink", False),
+        ('192.168.56.2"', False),
+        ("192.168.56.2;calc", False),
+        ("spoor lab", False),
+    ],
+)
+def test_advertise_host_must_be_a_plain_host(host, ok):
+    env = {"SPOOR_ADMIN_PASSWORD": "long-enough", "SPOOR_ADVERTISE_HOST": host}
+    if ok:
+        assert load_config(env).advertise_host == host
+    else:
+        with pytest.raises(ConfigError):
+            load_config(env)
+
+
+def test_ipv6_advertise_host_is_bracketed_in_urls():
+    cfg = load_config({"SPOOR_ADMIN_PASSWORD": "long-enough", "SPOOR_ADVERTISE_HOST": "fd00::5"})
+    assert cfg.sink_url == "http://[fd00::5]:8000/sink"
+    assert SINK_URL_RE.fullmatch(cfg.sink_url)

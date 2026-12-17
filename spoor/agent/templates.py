@@ -31,6 +31,13 @@ PLACEHOLDER_CLASSES = {
     "name": "[A-Za-z0-9]{4,32}",
     "hex": "[0-9a-f]{8}",
 }
+# What @@sink@@ may be: a plain http(s) URL with no quotes, spaces or shell metacharacters, so
+# substituting it can never change a command's structure. Keep in sync with agent.ps1
+# ($SpoorSinkUrlPattern), which also refuses to enroll against a URL that doesn't match.
+SINK_URL_PATTERN = (
+    r"https?://(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~-]+)*/?"
+)
+SINK_URL_RE = re.compile(SINK_URL_PATTERN)
 SHELLS = ("cmd", "powershell", "powershell_encoded")
 PHASES = ("run", "cleanup")  # which of a technique's templates a step uses
 
@@ -105,6 +112,8 @@ def check_command(
         return f"shell {shell!r} does not match the technique ({entry['shell']})"
     if not isinstance(command, str):
         return "command is not text"
+    if not SINK_URL_RE.fullmatch(sink_url):
+        return "the enrolled sink URL is not a plain http(s) URL"
     if template_pattern(template, sink_url).fullmatch(command) is None:
         return "command does not match the technique's template"
     return None

@@ -228,14 +228,29 @@ This is the security core. It lives in `spoor/agent/templates.py` (Python, for t
 test and the generator) and is mirrored in the agent's PowerShell (`Test-SpoorCommand`).
 
 **Build-time allowlist.** `scripts/gen_agent_allowlist.py` reads `spoor/techniques/*.yaml` and
-emits a data file (`spoor/agent/allowlist.json` and an embedded copy in `agent.ps1`) of:
+rewrites a generated block inside `agent.ps1` (between `BEGIN/END GENERATED ALLOWLIST` markers):
 
 ```json
-{ "<technique-id>": { "shell": "powershell|cmd", "template": "<raw command with @@...@@>" } }
+{ "<technique-id>": { "shell": "cmd|powershell|powershell_encoded", "run": "<template>", "cleanup": "<template or null>" } }
 ```
 
-A test (`test_agent_allowlist_fresh`) regenerates it in a temp dir and fails if it differs from the
-committed copy — same pattern as `scripts/gen_techniques_md.py`.
+A step names its **phase** (`run` or `cleanup`), so a cleanup command can only ever be the
+technique's own cleanup template. A test fails if the embedded block differs from what the
+library produces now, the same pattern as `scripts/gen_techniques_md.py`.
+
+**Shared test vectors.** The same script writes `tests/agent/vectors.json`: request/response MACs,
+~100 command cases (every generated fill plus injections: `; calc`, `&`, `| iex`, `$(...)`,
+backticks, extra arguments, newlines, prefixes, truncation, case changes, the wrong shell, phase,
+technique or sink) and sink-URL cases, each with the Python verdict. pytest checks the file is
+fresh; the Pester tests run the PowerShell agent against it, so the two implementations cannot
+drift apart silently.
+
+**The sink URL is constrained too.** `@@sink@@` is the one placeholder whose value isn't a narrow
+character class, so the URL itself must be a plain `http(s)://host[:port]/path` with no quotes,
+spaces, query string or shell metacharacters (`SINK_URL_PATTERN`). `SPOOR_ADVERTISE_HOST` is
+validated at startup (a host name, IPv4 or IPv6 address, nothing else), the verifier refuses every
+command if the enrolled sink URL doesn't match the pattern, and the installer refuses to enroll
+with one.
 
 **Verification.** Given `(technique_id, shell, command)` and the enrolled `sink_url`, the verifier:
 

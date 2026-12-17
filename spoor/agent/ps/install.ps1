@@ -72,6 +72,9 @@ $tokenKey = [Text.Encoding]::ASCII.GetBytes($EnrollToken)
 $problem = Test-SpoorResponse $tokenKey $nonce $r.Status $r.Body $r.Timestamp $r.Signature (Get-SpoorNow)
 $reply = $null
 if (-not $problem) { $reply = [Text.Encoding]::UTF8.GetString($r.Body) | ConvertFrom-Json }
+if (-not $problem -and $r.Status -eq 200 -and -not (Test-SpoorSinkUrl $reply.sink_url)) {
+    $problem = 'Spoor sent a sink URL that is not a plain http(s) URL'
+}
 if ($problem -or $r.Status -ne 200) {
     Remove-Item $Root -Recurse -Force -ErrorAction SilentlyContinue
     if ($reply -and $reply.PSObject.Properties['error']) { Fail "Spoor refused enrollment: $($reply.error)" }

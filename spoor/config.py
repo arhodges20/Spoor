@@ -6,13 +6,30 @@ Only a handful of things come from the environment; everything a user changes da
 
 from __future__ import annotations
 
+import ipaddress
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 
 class ConfigError(RuntimeError):
     pass
+
+
+# A host name or IPv4 address. Bare IPv6 addresses are accepted separately (see
+# valid_advertise_host) and bracketed in URLs by Config.url_host.
+ADVERTISE_HOST_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
+
+
+def valid_advertise_host(host: str) -> bool:
+    if ADVERTISE_HOST_RE.fullmatch(host):
+        return True
+    try:
+        ipaddress.IPv6Address(host)
+    except ValueError:
+        return False
+    return "%" not in host  # no zone ids: they don't belong in a URL a target pastes
 
 
 @dataclass(frozen=True)
@@ -27,9 +44,19 @@ class Config:
     tick_seconds: float = 5.0
 
     @property
+    def url_host(self) -> str:
+        """The advertise host as it appears in a URL (IPv6 literals need brackets)."""
+        return f"[{self.advertise_host}]" if ":" in self.advertise_host else self.advertise_host
+
+    @property
+    def base_url(self) -> str:
+        """How targets reach Spoor: agents poll here, installers download from here."""
+        return f"http://{self.url_host}:{self.port}"
+
+    @property
     def sink_url(self) -> str:
         """Base URL targets use to reach Spoor's sink (beacons, stages, exfil)."""
-        return f"http://{self.advertise_host}:{self.port}/sink"
+        return f"{self.base_url}/sink"
 
     @property
     def db_path(self) -> Path:
@@ -50,6 +77,13 @@ def load_config(env: dict[str, str] | None = None) -> Config:
         raise ConfigError(
             "SPOOR_ADVERTISE_HOST is required: the lab IP of the Docker host, which targets "
             "use to reach Spoor's sink."
+        )
+    if not valid_advertise_host(advertise):
+        # It is pasted into commands that run on targets (as @@sink@@), so only plain host
+        # characters are allowed: no scheme, port, path, quotes or spaces.
+        raise ConfigError(
+            f"SPOOR_ADVERTISE_HOST={advertise!r} is not a plain IP address or host name "
+            "(no http://, port or path)."
         )
     return Config(
         admin_password=password,

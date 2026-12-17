@@ -47,6 +47,9 @@ $SpoorPlaceholderClass = @{
     name = '[A-Za-z0-9]{4,32}'
     hex  = '[0-9a-f]{8}'
 }
+# What @@sink@@ may be (keep in sync with SINK_URL_PATTERN in spoor/agent/templates.py): a plain
+# http(s) URL, so substituting it can never add quotes, spaces or shell metacharacters.
+$SpoorSinkUrlPattern = 'https?://(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~-]+)*/?'
 
 # --- BEGIN GENERATED ALLOWLIST (scripts/gen_agent_allowlist.py; do not edit) ---
 $SpoorAllowlistJson = @'
@@ -361,6 +364,10 @@ function Get-SpoorTemplatePattern([string] $Template, [string] $SinkUrl) {
     $sb.ToString()
 }
 
+function Test-SpoorSinkUrl([string] $SinkUrl) {
+    [regex]::IsMatch($SinkUrl, '\A' + $SpoorSinkUrlPattern + '\z')
+}
+
 function Test-SpoorCommand($Allowlist, [string] $TechniqueId, [string] $Phase, [string] $Shell,
                            [string] $Command, [string] $SinkUrl) {
     # Returns $null if $Command is exactly a legal fill of the technique's template, else why not.
@@ -373,6 +380,7 @@ function Test-SpoorCommand($Allowlist, [string] $TechniqueId, [string] $Phase, [
     if (-not $template) { return "$TechniqueId has no $Phase command" }
     if ($Shell -cne $entry.shell) { return "shell '$Shell' does not match the technique ($($entry.shell))" }
     if ($null -eq $Command) { return 'command is not text' }
+    if (-not (Test-SpoorSinkUrl $SinkUrl)) { return 'the enrolled sink URL is not a plain http(s) URL' }
     $pattern = Get-SpoorTemplatePattern $template $SinkUrl
     if (-not [regex]::IsMatch($Command, $pattern)) { return "command does not match the technique's template" }
     $null

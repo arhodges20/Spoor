@@ -109,6 +109,7 @@ def build(db: Database, campaign_id: int, require_revealed: bool = True) -> dict
             "seed": campaign["seed"],
             "persona": campaign["profile"],
             "trigger": campaign["trigger"],
+            "mode": campaign["mode"],  # agent | agentless: how the steps reached the target
             "status": campaign["status"],
             "target": {"name": campaign["target_name"], "host": campaign["target_host"]},
             "created_at": iso(campaign["created_at"]),

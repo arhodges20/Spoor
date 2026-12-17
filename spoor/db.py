@@ -7,7 +7,9 @@ UNIX epoch floats (UTC); the UI formats them.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import secrets
 import sqlite3
 import threading
 from collections.abc import Iterable
@@ -17,6 +19,7 @@ from typing import Any
 
 from .crypto import Credentials, Vault
 from .library import CHANNELS, PHASES
+from .modes import AGENT, AGENTLESS, RUN_AS_CHOICES
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -34,7 +37,10 @@ CREATE TABLE IF NOT EXISTS targets (
     created_at       REAL NOT NULL,
     preflight_status TEXT NOT NULL DEFAULT 'unknown',   -- unknown | pass | warn | fail
     preflight_json   TEXT,
-    preflight_at     REAL
+    preflight_at     REAL,
+    -- agent | agentless. The column default only applies to rows migrated from before modes
+    -- existed (they were set up for remoting); the app always inserts an explicit mode.
+    mode             TEXT NOT NULL DEFAULT 'agentless'
 );
 
 CREATE TABLE IF NOT EXISTS campaigns (
@@ -50,7 +56,8 @@ CREATE TABLE IF NOT EXISTS campaigns (
     finished_at   REAL,
     revealed_at   REAL,
     forwarded_at  REAL,
-    settings_json TEXT NOT NULL
+    settings_json TEXT NOT NULL,
+    mode          TEXT NOT NULL DEFAULT 'agentless'     -- the target's mode when generated
 );
 
 CREATE TABLE IF NOT EXISTS steps (
@@ -90,6 +97,38 @@ CREATE INDEX IF NOT EXISTS steps_due ON steps(status, due_at);
 CREATE INDEX IF NOT EXISTS steps_campaign ON steps(campaign_id, idx);
 CREATE INDEX IF NOT EXISTS steps_token ON steps(token);
 
+-- Agents enrolled on agent-mode targets. One active agent per target; re-enrolling replaces it.
+CREATE TABLE IF NOT EXISTS agents (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    target_id       INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+    agent_uid       TEXT NOT NULL UNIQUE,               -- opaque id sent in X-Spoor-Agent
+    secret_enc      TEXT NOT NULL,                      -- Fernet-encrypted HMAC secret (rule 7)
+    run_as          TEXT NOT NULL,                      -- spoor-agent | SYSTEM
+    -- active | uninstalling | removed | replaced (by a newer enrollment)
+    status          TEXT NOT NULL DEFAULT 'active',
+    hostname        TEXT,
+    ip              TEXT,                               -- what the agent reported
+    source_ip       TEXT,                               -- what the TCP connection came from
+    source_verified INTEGER NOT NULL DEFAULT 1,         -- 0: enrolled through Docker NAT
+    os              TEXT,
+    elevated        INTEGER,
+    posture_json    TEXT,
+    enrolled_at     REAL NOT NULL,
+    last_seen       REAL
+);
+CREATE INDEX IF NOT EXISTS agents_target ON agents(target_id, status);
+
+-- One-time install/enroll tokens. Only a SHA-256 of the token is stored, so a copy of the
+-- database can't be used to enroll. Single use, expires after an hour, scoped to one target.
+CREATE TABLE IF NOT EXISTS enrollment_tokens (
+    token_hash TEXT PRIMARY KEY,
+    target_id  INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+    run_as     TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    expires_at REAL NOT NULL,
+    used_at    REAL
+);
+
 CREATE TABLE IF NOT EXISTS sink_hits (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     ts          REAL NOT NULL,
@@ -102,6 +141,16 @@ CREATE TABLE IF NOT EXISTS sink_hits (
     bytes       INTEGER NOT NULL DEFAULT 0
 );
 """
+
+# Columns added after v0.1. ``Database`` adds any that an older database is missing, so
+# existing installs keep working (their targets become agentless, which is how they were set up).
+SCHEMA_VERSION = 1
+ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("targets", "mode", "TEXT NOT NULL DEFAULT 'agentless'"),
+    ("campaigns", "mode", "TEXT NOT NULL DEFAULT 'agentless'"),
+)
+
+ENROLL_TOKEN_TTL_S = 3600
 
 # Fresh installs start PAUSED with system changes OFF (safety rule 5).
 DEFAULT_SETTINGS: dict[str, Any] = {
@@ -125,6 +174,13 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "syslog_port": 514,
     "syslog_protocol": "udp",
     "syslog_when": "reveal",  # reveal | complete
+    # Agent mode. Agents poll every agent_poll_min..max seconds (jittered), are flagged stale
+    # after agent_stale_polls missed polls, and uninstall themselves after agent_expiry_days
+    # without reaching Spoor.
+    "agent_poll_min": 10,
+    "agent_poll_max": 20,
+    "agent_stale_polls": 3,
+    "agent_expiry_days": 7,
 }
 
 PENDING = "pending"
@@ -144,6 +200,11 @@ class Target:
     preflight_status: str
     preflight_json: str | None
     preflight_at: float | None
+    mode: str = AGENTLESS
+
+    @property
+    def is_agent(self) -> bool:
+        return self.mode == AGENT
 
     @property
     def account(self) -> str:
@@ -152,6 +213,38 @@ class Target:
     @property
     def preflight(self) -> list[dict]:
         return json.loads(self.preflight_json) if self.preflight_json else []
+
+
+@dataclass
+class Agent:
+    id: int
+    target_id: int
+    agent_uid: str
+    secret_enc: str = field(repr=False)
+    run_as: str = ""
+    status: str = "active"
+    hostname: str | None = None
+    ip: str | None = None
+    source_ip: str | None = None
+    source_verified: int = 1
+    os: str | None = None
+    elevated: int | None = None
+    posture_json: str | None = None
+    enrolled_at: float = 0.0
+    last_seen: float | None = None
+
+    @property
+    def posture(self) -> dict:
+        return json.loads(self.posture_json) if self.posture_json else {}
+
+    def is_stale(self, now: float, poll_max: float, stale_polls: int) -> bool:
+        """Stale after ``stale_polls`` polls at the slowest interval went missing."""
+        seen = self.last_seen or self.enrolled_at
+        return now - seen > poll_max * stale_polls
+
+
+def hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def _row(cursor: sqlite3.Cursor, row: tuple) -> dict:
@@ -171,6 +264,15 @@ class Database:
             if str(path) != ":memory:":
                 self._conn.execute("PRAGMA journal_mode = WAL")
             self._conn.executescript(SCHEMA)
+            self._migrate()
+
+    def _migrate(self) -> None:
+        """Bring a database created by an older Spoor up to date (additive changes only)."""
+        for table, column, ddl in ADDED_COLUMNS:
+            have = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({table})")}
+            if column not in have:
+                self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+        self._conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     def __repr__(self) -> str:
         return "Database(...)"
@@ -222,10 +324,19 @@ class Database:
     def add_target(
         self, *, name: str, host: str, username: str, password: str, domain: str, now: float
     ) -> int:
+        """An agentless target: Spoor connects in over WinRM/WMI with these credentials."""
         return self.execute(
-            "INSERT INTO targets(name, host, username, domain, password_enc, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (name, host, username, domain, self.vault.encrypt(password), now),
+            "INSERT INTO targets(name, host, username, domain, password_enc, created_at, mode) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (name, host, username, domain, self.vault.encrypt(password), now, AGENTLESS),
+        )
+
+    def add_agent_target(self, *, name: str, host: str, now: float) -> int:
+        """An agent-mode target. No credentials: the agent enrolls itself with a token."""
+        return self.execute(
+            "INSERT INTO targets(name, host, username, domain, password_enc, created_at, mode) "
+            "VALUES (?, ?, '', '', ?, ?, ?)",
+            (name, host, self.vault.encrypt(""), now, AGENT),
         )
 
     def update_target(
@@ -280,7 +391,7 @@ class Database:
         with self._lock:
             cid = self.execute(
                 "INSERT INTO campaigns(seed, profile, target_id, target_name, target_host, "
-                "trigger, status, created_at, settings_json) VALUES (?,?,?,?,?,?,?,?,?)",
+                "trigger, status, created_at, settings_json, mode) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (
                     plan.seed,
                     plan.profile,
@@ -291,6 +402,7 @@ class Database:
                     "running",
                     now,
                     json.dumps(settings),
+                    target.mode,
                 ),
             )
             for s in plan.steps:
@@ -463,3 +575,122 @@ class Database:
 
     def campaign_hits(self, campaign_id: int) -> list[dict]:
         return self.query("SELECT * FROM sink_hits WHERE campaign_id=? ORDER BY ts", (campaign_id,))
+
+    # ------------------------------------------------------------------ agent enrollment
+    def create_enrollment_token(
+        self, target_id: int, run_as: str, now: float, ttl: float = ENROLL_TOKEN_TTL_S
+    ) -> str:
+        """A fresh single-use token for one target. Any unused older token for it is revoked."""
+        if run_as not in RUN_AS_CHOICES:
+            raise ValueError(f"run_as must be one of {RUN_AS_CHOICES}")
+        token = secrets.token_urlsafe(24)
+        with self._lock:
+            self.execute(
+                "DELETE FROM enrollment_tokens WHERE target_id=? AND used_at IS NULL", (target_id,)
+            )
+            self.execute(
+                "INSERT INTO enrollment_tokens(token_hash, target_id, run_as, created_at, "
+                "expires_at) VALUES (?,?,?,?,?)",
+                (hash_token(token), target_id, run_as, now, now + ttl),
+            )
+        return token
+
+    def peek_enrollment_token(self, token: str, now: float) -> dict | None:
+        """The token's row if it is unused and unexpired (does not use it up)."""
+        if not token:
+            return None
+        return self.query_one(
+            "SELECT * FROM enrollment_tokens WHERE token_hash=? AND used_at IS NULL "
+            "AND expires_at > ?",
+            (hash_token(token), now),
+        )
+
+    def consume_enrollment_token(self, token: str, now: float) -> dict | None:
+        """Atomically use up a valid token. Returns its row, or None if invalid/used/expired."""
+        if not token:
+            return None
+        with self._lock:
+            row = self.peek_enrollment_token(token, now)
+            if row is None:
+                return None
+            changed = self.execute(
+                "UPDATE enrollment_tokens SET used_at=? WHERE token_hash=? AND used_at IS NULL",
+                (now, row["token_hash"]),
+            )
+            return row if changed == 1 else None
+
+    def pending_enrollment(self, target_id: int, now: float) -> dict | None:
+        """The live (unused, unexpired) token row for a target, if any."""
+        return self.query_one(
+            "SELECT * FROM enrollment_tokens WHERE target_id=? AND used_at IS NULL "
+            "AND expires_at > ? ORDER BY created_at DESC LIMIT 1",
+            (target_id, now),
+        )
+
+    # ------------------------------------------------------------------ agents
+    def create_agent(
+        self,
+        *,
+        target_id: int,
+        run_as: str,
+        secret: str,
+        hostname: str,
+        ip: str,
+        source_ip: str,
+        source_verified: bool,
+        os: str,
+        elevated: bool,
+        now: float,
+    ) -> Agent:
+        """Record a newly enrolled agent; any earlier agent for the target stops working."""
+        uid = secrets.token_hex(16)
+        with self._lock:
+            self.execute(
+                "UPDATE agents SET status='replaced' WHERE target_id=? AND status != 'removed'",
+                (target_id,),
+            )
+            self.execute(
+                "INSERT INTO agents(target_id, agent_uid, secret_enc, run_as, status, hostname, "
+                "ip, source_ip, source_verified, os, elevated, enrolled_at, last_seen) "
+                "VALUES (?,?,?,?,'active',?,?,?,?,?,?,?,?)",
+                (
+                    target_id,
+                    uid,
+                    self.vault.encrypt(secret),
+                    run_as,
+                    hostname,
+                    ip,
+                    source_ip,
+                    int(source_verified),
+                    os,
+                    int(elevated),
+                    now,
+                    now,
+                ),
+            )
+        return self.agent_by_uid(uid)  # type: ignore[return-value]
+
+    def agent_by_uid(self, agent_uid: str) -> Agent | None:
+        row = self.query_one("SELECT * FROM agents WHERE agent_uid=?", (agent_uid,))
+        return Agent(**row) if row else None
+
+    def current_agent(self, target_id: int) -> Agent | None:
+        """The target's working agent (active or uninstalling), if any."""
+        row = self.query_one(
+            "SELECT * FROM agents WHERE target_id=? AND status IN ('active','uninstalling') "
+            "ORDER BY id DESC LIMIT 1",
+            (target_id,),
+        )
+        return Agent(**row) if row else None
+
+    def agent_secret(self, agent: Agent) -> bytes:
+        return self.vault.decrypt(agent.secret_enc).reveal().encode()
+
+    def touch_agent(self, agent_id: int, now: float) -> None:
+        self.execute("UPDATE agents SET last_seen=? WHERE id=?", (now, agent_id))
+
+    def set_agent_status(self, agent_id: int, status: str) -> None:
+        self.execute("UPDATE agents SET status=? WHERE id=?", (status, agent_id))
+
+    def set_agent_posture(self, agent_id: int, posture: dict) -> None:
+        self.execute("UPDATE agents SET posture_json=? WHERE id=?", (json.dumps(posture), agent_id))

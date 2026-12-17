@@ -1,6 +1,6 @@
 # Design: agent execution mode + preflight v2
 
-Status: proposed · Branch: `feat/agent-mode-and-preflight-v2`
+Status: approved (with review adjustments: response binding, full-path signing, process-start replay floor, NAT-aware enrollment, locked-down service account) · Branch: `feat/agent-mode-and-preflight-v2`
 
 Spoor v0.1 runs every technique **agentless**: the container reaches into a Windows lab host
 over WinRM or WMI and runs a command. That needs inbound firewall rules on each target and
@@ -73,9 +73,15 @@ $t='<enrollment-token>'; iwr "http://<SPOOR_ADVERTISE_HOST>:<PORT>/agent/install
    (Spoor URL, agent id — **never the secret in cleartext**; see 2.3).
 2. **Run-as choice** (default **dedicated local admin `spoor-agent`**, alternative `SYSTEM`):
    a dedicated profile means `HKCU` techniques land in a real user hive, which is better
-   telemetry than `SYSTEM`'s. The account is local, added to the local Administrators group, with
-   a random password Spoor never stores in cleartext (the agent re-derives nothing from it; it's
-   only there so the scheduled task can log on).
+   telemetry than `SYSTEM`'s. The account:
+   - is local, in the local Administrators group, with a long random password generated on the
+     target;
+   - has its password stored **only in Task Scheduler's stored credentials** (set when the task is
+     registered, then dropped from memory). Spoor never sees it; it is not in `agent.json`, the
+     log, or the server DB;
+   - is **denied interactive and RDP logon** (`SeDenyInteractiveLogonRight`,
+     `SeDenyRemoteInteractiveLogonRight`, set via `secedit`), so it can't be used as a backdoor
+     login — it can only run the scheduled task (a batch logon).
 3. Registers a scheduled task **`Spoor Agent`** that runs the agent at startup and restarts on
    failure (`-RestartCount 999 -RestartInterval PT1M`).
 4. Enrolls (see 2.2) and starts the first poll loop.
@@ -107,25 +113,46 @@ checkin  POST /agent/v1/checkin     {posture...}       -> {ok, config}
 
 #### Signing
 
-Every signed request and **every server response** to the agent carries:
+Every signed request carries:
 
 ```
 X-Spoor-Agent: <agent_id>
 X-Spoor-Timestamp: <unix seconds>
 X-Spoor-Nonce: <16 random bytes, hex>
-X-Spoor-Sig: hex(HMAC_SHA256(secret, timestamp || "\n" || nonce || "\n" || method || "\n" || path || "\n" || body))
+X-Spoor-Sig: hex(HMAC_SHA256(secret, "spoor-req-v1\n" + timestamp + "\n" + nonce + "\n"
+                              + METHOD + "\n" + path_with_query + "\n" + sha256hex(body)))
 ```
 
-- **Skew**: reject if `|now − timestamp| > 300 s` (5 min), both directions.
+and every server response to the agent carries:
+
+```
+X-Spoor-Timestamp: <unix seconds>
+X-Spoor-Sig: hex(HMAC_SHA256(secret, "spoor-resp-v1\n" + timestamp + "\n" + request_nonce + "\n"
+                              + status_code + "\n" + sha256hex(body)))
+```
+
+- **What is signed**: the **full path including the query string** (exactly as sent, e.g.
+  `/agent/v1/poll?x=1`), the method, a hash of the body, the timestamp and the nonce. The
+  `spoor-req-v1` / `spoor-resp-v1` prefixes stop a request signature from ever validating as a
+  response signature (or vice versa).
+- **Responses are bound to their request**: the response MAC covers the **request's nonce**. The
+  agent only accepts a response whose signature verifies against the nonce it just sent, so a
+  captured signed response can't be replayed to an agent later (a fresh poll has a fresh nonce).
+  The agent **rejects unsigned or badly-signed responses** and does not act on them — this is what
+  stops a man-in-the-middle (or a stray proxy) from injecting tasks.
+- **Skew**: reject if `|now − timestamp| > 300 s` (5 min), both directions (server and agent).
 - **Replay**: reject a `(agent_id, nonce)` already seen inside the skew window. The server keeps an
-  in-memory nonce cache (TTL = skew window); a restart forgets it, which at worst re-allows a
-  replay that is itself inside 5 minutes — acceptable for a single-container lab tool, and the
-  result endpoint is idempotent anyway.
-- **Server → agent**: responses are signed the same way (the agent is the verifier). The agent
-  **rejects unsigned or badly-signed responses** and does not act on them — this is what stops a
-  man-in-the-middle (or a stray proxy) from injecting tasks. Timestamp/nonce on responses use the
-  same rules.
-- Comparison is constant-time (`hmac.compare_digest`).
+  in-memory nonce cache (TTL = skew window). **It also rejects any request whose timestamp is
+  earlier than the server process's start time**, so a restart (which empties the cache) can't
+  re-open a replay window: anything signed before the restart is refused outright.
+- **Comparison** is constant-time everywhere (`hmac.compare_digest` in Python; a byte-wise XOR
+  accumulator in PowerShell, never `-eq` on the strings).
+- **Integrity, not confidentiality**: plain HTTP gives integrity and authenticity (nobody can
+  change or inject a task, or forge a result) but **not confidentiality** — commands, technique
+  IDs and output are visible to anyone sniffing the lab network. That is acceptable for a lab
+  whose whole purpose is generating observable activity, and nothing secret is ever sent after
+  enrollment (the secret itself only crosses the wire once, in the enroll response). TLS is a
+  later option (`# v0.2: tls`), not part of this change.
 
 #### Safety rule 1, end to end
 
@@ -138,10 +165,22 @@ section 3. Anything that doesn't match is **refused and reported** (`status=refu
 
 #### Scope guard on enrollment
 
-Enrollment is refused unless **both** the agent's self-reported `ip` **and** the TCP source IP of
-the connection are private (RFC1918 / link-local / ULA) **and** inside the target's scope
-allowlist. A public source IP, or a mismatch that smells like NAT from outside the lab, is
-refused with a clear reason. (Reusing `spoor/scope.py`.)
+Docker NAT matters here: on Docker Desktop (and some bridge setups) the container sees the
+**Docker gateway** as the TCP source, not the agent's real IP, so requiring the source IP to be
+the target would break enrollment for a common setup. The rule is:
+
+1. The agent's **self-reported IP** must be private, inside the scope allowlist, **and match the
+   target record** (the address the target's host resolves to). Otherwise refuse.
+2. The **TCP source IP** is then classified:
+   - equal to the reported IP → verified; accept.
+   - a **Docker gateway / NAT address** (the container's default gateway, or inside a Docker
+     bridge network the container is attached to) → accept on the reported IP alone, and record
+     `source_verified = false` so the target shows **"source IP not verifiable (NAT)"**.
+   - any **other routable private address** that differs from the reported IP → **refuse**
+     (someone else on the lab network is trying to enroll as this target).
+   - a public address → refuse (it can't be NAT inside a lab).
+
+Reuses `spoor/scope.py`. Tests cover the verified, NAT, mismatched-private and public cases.
 
 ### 2.3 Lifecycle
 
@@ -156,6 +195,13 @@ refused with a clear reason. (Reusing `spoor/scope.py`.)
   `removed`.
 - **Self-expiry**: if the agent can't reach Spoor for **7 days** (configurable
   `agent_expiry_days`), it uninstalls itself. This guarantees no orphaned implant outlives a lab.
+- **Known Spoor infrastructure** (documented in `docs/TARGET_SETUP.md` so hunters can tell
+  setup artifacts from campaign activity, and **all removed by uninstall**):
+  - the local account `spoor-agent` (and its profile under `C:\Users\spoor-agent`);
+  - the scheduled task `\Spoor Agent`;
+  - the folder `%ProgramData%\Spoor\` (`agent.ps1`, `agent.json`, `logs\`);
+  - the user-rights assignments that deny the account interactive/RDP logon;
+  - HTTP traffic from the target to `SPOOR_PORT` on `/agent/v1/*`.
 - **Logging**: a small **rotating** log at `%ProgramData%\Spoor\logs\agent-*.log` (5 × 256 KB).
   **Never** logs the secret, the DPAPI blob, or command output beyond a short, truncated echo.
 
@@ -305,6 +351,7 @@ CREATE TABLE agents (
     status        TEXT NOT NULL DEFAULT 'enrolling', -- enrolling|active|stale|removed
     hostname      TEXT, ip TEXT, os TEXT, elevated INTEGER,
     posture_json  TEXT,
+    source_verified INTEGER,                   -- 0 when enrolled through Docker NAT
     enrolled_at   REAL, last_seen REAL, missed_polls INTEGER NOT NULL DEFAULT 0
 );
 
@@ -357,16 +404,19 @@ in the scheduling loop.
 
 0. Design doc (this file) + branch.
 1. Data model + migration + answer-key mode/channel.
-2. Template verification + allowlist generator + staleness/injection tests.
-3. Agent protocol server (enroll/poll/result/checkin, HMAC, scope) + FakeAgent tests.
-4. PowerShell agent + install/uninstall + Pester + CI.
-5. Scheduler/executor integration (pause/kill/cleanup/uninstall parity).
-6. Sink fallback in the generator.
-7. Preflight v2 (hop model, classification, reverse path, self-checks, fix snippets).
-8. `spoor doctor` CLI.
-9. UI (mode choice, enroll flow, preflight v2 rendering).
-10. Docs.
-11. Verify, rebuild image, PR.
+2. **Thin vertical slice**: enroll → poll → run one technique → result → answer key, end to end,
+   with a minimal PowerShell agent, so it can be tried against a real VM early. Includes the core
+   of template verification and signing (only what the slice needs), each with tests.
+3. Template verification completed: allowlist generator + staleness test + full injection tests.
+4. Agent protocol hardening (checkin, NAT handling, all error paths) + FakeAgent tests.
+5. PowerShell agent completed + install/uninstall + Pester + CI.
+6. Scheduler/executor parity (pause/kill/cleanup/uninstall).
+7. Sink fallback in the generator.
+8. Preflight v2 (hop model, classification, reverse path, self-checks, fix snippets).
+9. `spoor doctor` CLI.
+10. UI (mode choice, enroll flow, preflight v2 rendering).
+11. Docs.
+12. Verify, rebuild image, PR.
 
 ---
 

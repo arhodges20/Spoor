@@ -1,24 +1,70 @@
 {% import "_macros.html" as ui %}
-{#- Preflight result panel for one target. Swapped in place by "Run preflight" (HTMX). -#}
-{% set PF_ICON = {"pass": "check-circle", "warn": "alert", "fail": "x-circle", "info": "info", "skip": "minus-circle"} %}
-{% set PF_WORD = {"pass": "Passed", "warn": "Warning", "fail": "Failed", "info": "Info", "skip": "Skipped"} %}
+{#- Preflight result panel for one target. Swapped in place by "Run preflight" (HTMX).
+    v2 results carry a report: verdict, hop diagram, rows, fixes, and Spoor-side checks. -#}
+{% set PF_ICON = {"pass": "check-circle", "warn": "alert", "fail": "x-circle", "info": "info", "skip": "minus-circle", "unknown": "info"} %}
+{% set PF_WORD = {"pass": "Passed", "warn": "Warning", "fail": "Failed", "info": "Info", "skip": "Skipped", "unknown": "Not tested"} %}
+{% set CALLOUT = {"pass": "success", "warn": "warning", "fail": "danger", "unknown": "info"} %}
+{% set WHERE = {"network": "Network", "target": "On the target", "spoor": "On the Spoor host", "account": "Target account", "dns": "Name resolution", "scope": "Scope"} %}
+{% set rep = target.preflight_report %}
 <div id="preflight-{{ target.id }}" class="pf-panel" aria-live="polite">
   <div class="pf-summary">
     <div class="row">
       {{ ui.badge(target.preflight_status) }}
-      <span class="faint xs">{% if target.preflight_at %}Last checked <span class="mono">{{ target.preflight_at|ts }}</span>{% else %}Never checked{% endif %}</span>
+      <span class="faint xs">{% if target.preflight_at %}Last checked <span class="mono">{{ target.preflight_at|ts }}</span>{% if rep and rep.network_only %} · network test only{% endif %}{% else %}Never checked{% endif %}</span>
     </div>
     <div class="row">
-      {% if target.preflight and target.preflight_status != 'pass' %}
-      <a class="btn btn-primary btn-sm" href="/targets/{{ target.id }}/fix-script.ps1" download>{{ ui.icon("download") }} Download fix script</a>
+    {% if target.is_agent %}
+      <a class="btn btn-secondary btn-sm" href="/targets/{{ target.id }}/agent">{{ ui.icon("terminal") }} Agent status</a>
+      <button type="button" class="btn btn-secondary btn-sm"
+              hx-post="/targets/{{ target.id }}/preflight"
+              hx-target="#preflight-{{ target.id }}" hx-swap="outerHTML" hx-disabled-elt="this">
+        {{ ui.spinner() }}<span class="btn-icon-default">{{ ui.icon("refresh") }}</span> Re-check
+      </button>
+    {% else %}
+      {% if target.preflight and target.preflight_status not in ('pass', 'unknown') %}
+      <a class="btn btn-secondary btn-sm" href="/targets/{{ target.id }}/fix-script.ps1" download>{{ ui.icon("download") }} Fix script</a>
       {% endif %}
       <button type="button" class="btn btn-secondary btn-sm"
+              hx-post="/targets/{{ target.id }}/preflight?network_only=true"
+              hx-target="#preflight-{{ target.id }}" hx-swap="outerHTML" hx-disabled-elt="this"
+              title="Name resolution and TCP ports only: no login on the target">
+        {{ ui.spinner() }}<span class="btn-icon-default">{{ ui.icon("activity") }}</span> Network test only
+      </button>
+      <button type="button" class="btn btn-primary btn-sm"
               hx-post="/targets/{{ target.id }}/preflight"
               hx-target="#preflight-{{ target.id }}" hx-swap="outerHTML" hx-disabled-elt="this">
         {{ ui.spinner() }}<span class="btn-icon-default">{{ ui.icon("refresh") }}</span> {{ 'Re-run preflight' if target.preflight else 'Run preflight' }}
       </button>
+    {% endif %}
     </div>
   </div>
+
+  {% if rep %}
+  {% set v = rep.verdict %}
+  <div class="callout {{ CALLOUT.get(v.status, 'info') }} pf-verdict">
+    {{ ui.icon(PF_ICON.get(v.status, "info")) }}
+    <div><strong>{% if v.status == 'pass' %}Ready{% elif WHERE.get(v.where) %}{{ WHERE[v.where] }}{% else %}{{ PF_WORD.get(v.status, v.status) }}{% endif %}</strong>{{ v.text }}
+      {% if rep.also %}<ul class="pf-also">{% for a in rep.also %}<li>Also: {{ a }}</li>{% endfor %}</ul>{% endif %}</div>
+  </div>
+
+  {% if rep.paths %}
+  <div class="hops" role="list" aria-label="Network path, hop by hop">
+    {% for p in rep.paths %}
+    <div class="hop-row" role="listitem" title="{{ p.text }}">
+      <span class="hop-label">{{ p.label }}</span>
+      <span class="hop-line">
+        <span class="hop-node">{{ p.nodes[0] }}</span>
+        {% for link in p.links %}
+        <span class="hop-link hop-{{ link.status }}"><span class="sr-only">{{ PF_WORD.get(link.status, link.status) }}</span>{% if link.text %}<span class="hop-text">{{ link.text }}</span>{% endif %}</span>
+        <span class="hop-node{% if loop.last %} hop-end-{{ link.status }}{% endif %}">{{ p.nodes[loop.index] }}</span>
+        {% endfor %}
+      </span>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% endif %}
+
   {% if target.preflight %}
   <ul class="checklist">
     {% for c in target.preflight %}
@@ -29,11 +75,61 @@
     </li>
     {% endfor %}
   </ul>
-  {% if target.preflight_status != 'pass' %}
-  <p class="hint mt-2">The fix script is tailored to the failures above. Run it on the target as Administrator, then re-run preflight. Warnings are OK to proceed with.</p>
-  {% endif %}
+  {% elif target.is_agent %}
+  <p class="hint">Filled in when the agent enrolls: how it reached Spoor, its source address, and whether it runs elevated.</p>
   {% else %}
-  <p class="hint">Checks scope, WinRM and WMI reachability, credentials, admin rights, and logging (Script Block, command line, Sysmon, Defender). Takes up to a minute.</p>
+  <p class="hint">Walks the path hop by hop: name resolution, scope, TCP 5985/445/135, the login and admin rights, running a command per channel, the path back from the target to Spoor, and logging (Script Block, command line, Sysmon, Defender). Takes up to a minute. <strong>Network test only</strong> skips everything that needs a login.</p>
+  {% endif %}
+
+  {% if rep and rep.fixes %}
+  <div class="pf-fixes">
+    <h3>How to fix it</h3>
+    {% for f in rep.fixes %}
+    <section class="pf-fix">
+      <h4>{{ f.title }}</h4>
+      {% if f.intro %}<p class="hint">{{ f.intro }}</p>{% endif %}
+      {% for sn in f.snippets %}
+      {% set sid = "fx-" ~ target.id ~ "-" ~ loop.index ~ "-" ~ f.id %}
+      <div class="pf-snippet">
+        <span class="faint xs">{{ sn.label }}</span>
+        <div class="code"><pre id="{{ sid }}">{{ sn.code }}</pre><button type="button" class="btn btn-ghost btn-icon btn-sm copy" data-copy-target="{{ sid }}" aria-label="Copy: {{ sn.label }}" title="Copy">{{ ui.icon("copy", "copy-i") }}</button></div>
+      </div>
+      {% endfor %}
+      {% if f.table %}
+      <div class="table-wrap pf-rules">
+      <table class="table">
+        <thead><tr><th scope="col">Direction</th><th scope="col">Source</th><th scope="col">Destination</th><th scope="col">Protocol</th><th scope="col">Port(s)</th><th scope="col" class="hide-sm">For</th></tr></thead>
+        <tbody>
+        {% for r in f.table %}
+          <tr><td>{{ r.direction }}</td><td class="mono">{{ r.source }}</td><td class="mono">{{ r.destination }}</td><td>{{ r.protocol }}</td><td class="mono">{{ r.ports }}</td><td class="hide-sm small muted">{{ r.purpose }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      {% endif %}
+      {% if f.note %}<p class="hint">{{ f.note }}</p>{% endif %}
+    </section>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if rep and rep.spoor %}
+  <details class="pf-spoor">
+    <summary>{{ ui.icon("chevron-right") }} Spoor side{% if rep.spoor|selectattr("status", "equalto", "fail")|list %} {{ ui.badge("fail", "problem") }}{% endif %}</summary>
+    <ul class="checklist">
+      {% for c in rep.spoor %}
+      <li class="pf-{{ c.status }}">
+        {{ ui.icon(PF_ICON.get(c.status, "info"), "ci", PF_WORD.get(c.status, c.status)) }}
+        <span class="c-name">{{ c.name }}</span>
+        <span class="c-detail">{{ c.detail }}{% if c.fix and c.status in ('fail', 'warn') %}<span class="c-fix">{{ c.fix }}</span>{% endif %}</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+
+  {% if target.preflight and target.preflight_status not in ('pass', 'unknown') and not target.is_agent %}
+  <p class="hint mt-2">The fix script bundles every target-side fix above. Run it on the target as Administrator, then re-run preflight. Warnings are OK to proceed with.</p>
   {% endif %}
   {% if request.headers.get("hx-request") %}
   <span id="pf-badge-{{ target.id }}" hx-swap-oob="true">{{ ui.badge(target.preflight_status) }}</span>

@@ -12,9 +12,11 @@ import logging
 import socket
 from datetime import UTC, datetime
 
+from .agent.launch import agent_command_line
 from .db import Database
 from .executors.base import encoded_command_line
 from .executors.wmi import wmi_command_line
+from .modes import AGENT, AGENT_CHANNEL, AGENTLESS
 from .scope import is_private, system_resolver
 
 log = logging.getLogger("spoor.answerkey")
@@ -41,6 +43,8 @@ def category(step: dict) -> str:
 def command_as_run(step: dict) -> str:
     """The command line as the target saw it (as closely as Spoor can know it)."""
     shell, command, channel = step["shell"], step["command"], step["channel"]
+    if channel == "agent":  # a child of the agent's powershell.exe on the target
+        return agent_command_line(shell, command)
     if channel == "wmi":
         return wmi_command_line(shell, command, "__<timestamp>")
     if shell == "powershell_encoded":
@@ -79,6 +83,9 @@ def timeline(db: Database, campaign_id: int) -> list[dict]:
                 "attack_id": s["attack_id"],
                 "technique_id": s["technique_id"],
                 "technique": s["name"],
+                # How this step reached the target: the agent channel is agent mode, WinRM and
+                # WMI are agentless. Derived from the channel so the two can never disagree.
+                "mode": AGENT if s["channel"] == AGENT_CHANNEL else AGENTLESS,
                 "channel": s["channel"],
                 "source": s["source_ip"] or s["source"],
                 "target": f"{campaign['target_name']} ({target_ip})",
@@ -89,6 +96,7 @@ def timeline(db: Database, campaign_id: int) -> list[dict]:
                 "exit_code": s["exit_code"],
                 "output": s["output"],
                 "error": s["error"],
+                "note": s["note"] or "",
                 "sink_hits": hits_by_step.get(s["id"], []),
             }
         )
@@ -109,12 +117,14 @@ def build(db: Database, campaign_id: int, require_revealed: bool = True) -> dict
             "seed": campaign["seed"],
             "persona": campaign["profile"],
             "trigger": campaign["trigger"],
+            "mode": campaign["mode"],  # agent | agentless: how the steps reached the target
             "status": campaign["status"],
             "target": {"name": campaign["target_name"], "host": campaign["target_host"]},
             "created_at": iso(campaign["created_at"]),
             "finished_at": iso(campaign["finished_at"]),
             "revealed_at": iso(campaign["revealed_at"]),
             "settings": json.loads(campaign["settings_json"]),
+            "notes": json.loads(campaign["notes_json"] or "[]"),
         },
         "counts": {
             "attack": sum(r["category"] == "attack" for r in rows),

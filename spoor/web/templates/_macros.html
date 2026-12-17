@@ -43,7 +43,8 @@
   "layers": '<path d="m12 2 10 5-10 5L2 7l10-5z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/>',
   "filter": '<path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/>',
   "search": '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/>',
-  "hash": '<path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/>'
+  "hash": '<path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/>',
+  "activity": '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>'
 } %}
 
 {% macro icon(name, cls="", label=None) -%}
@@ -69,7 +70,7 @@
   "running": "info", "dispatched": "info", "completed": "success", "done": "success", "pass": "success",
   "aborted": "danger", "failed": "danger", "fail": "danger", "unreachable": "warning", "lost": "warning",
   "warn": "warning", "paused": "warning", "blocked": "blocked", "pending": "", "skipped": "",
-  "unknown": "", "info": "info"
+  "unknown": "", "info": "info", "refused": "danger"
 } %}
 {% set STATUS_LABEL = {
   "blocked": "attempted/blocked", "pass": "passing", "warn": "warnings", "fail": "failing",

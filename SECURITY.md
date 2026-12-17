@@ -24,9 +24,18 @@ port 8000 outside the lab. The UI signs in with a session cookie (HttpOnly, Same
 `/api/*`. Failed sign-ins (page or API) are limited to 5 per minute per IP. Both travel over
 plain HTTP, so put Spoor behind a TLS reverse proxy if your lab network isn't trusted.
 
+**Agent mode.** The agent is a lab-only implant you install on purpose. Its traffic is HMAC-signed
+in both directions (tamper-evident, replay-protected) but **not encrypted**: commands are visible
+on the wire. It runs only commands that match its embedded, YAML-generated templates and refuses
+anything else, so a compromised or impersonated Spoor server can't make it run arbitrary text.
+Its secret is DPAPI-protected on the target and Fernet-encrypted in Spoor's database. The
+optional `spoor-agent` account is a local admin denied interactive and RDP logon; its password
+exists only in Task Scheduler. Uninstall (or 7 days without contact) removes the task, folder
+and account.
+
 ## Reporting a vulnerability
 
-If you find a way to make Spoor run commands outside its library, reach hosts outside its scope
+If you find a way to make Spoor (or its agent) run commands outside its library, reach hosts outside its scope
 guard, send traffic outside the lab, leak stored credentials, or skip cleanup, please report it
 privately via GitHub's **Report a vulnerability** (Security → Advisories) on this repository
 rather than opening a public issue. Include steps to reproduce and the Spoor version.

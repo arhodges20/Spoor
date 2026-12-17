@@ -17,8 +17,18 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from .. import SAFETY_BANNER, __version__, answerkey
+from ..agent.service import save_agent_report
 from ..generator import PROFILES
+from ..hops import spoor_checks
 from ..library import CHANNELS, PHASES
+from ..modes import (
+    AGENT,
+    DEFAULT_MODE,
+    MODE_LABELS,
+    MODES,
+    RUN_AS_CHOICES,
+    RUN_AS_SERVICE_ACCOUNT,
+)
 from ..preflight import fix_script, run_preflight
 from ..scope import ScopeError, check_host, parse_allowlist
 from .api import status_payload
@@ -86,6 +96,9 @@ templates.env.globals.update(
     PROFILES=PROFILES,
     DIFFICULTY=DIFFICULTY,
     NOISE_LEVELS=NOISE_LEVELS,
+    MODE_LABELS=MODE_LABELS,
+    DEFAULT_MODE=DEFAULT_MODE,
+    RUN_AS_CHOICES=RUN_AS_CHOICES,
 )
 
 
@@ -97,6 +110,8 @@ def render(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLRe
     ctx.setdefault("err", request.query_params.get("err"))
     ctx["settings"] = ctx.get("settings") or request.app.state.db.get_settings()
     ctx["now"] = request.app.state.clock()
+    ctx.setdefault("advertise_host", request.app.state.config.advertise_host)
+    ctx.setdefault("SPOOR_PORT", request.app.state.config.port)
     ctx["eta"] = lambda ts: fmt_eta(ts, ctx["now"])
     return templates.TemplateResponse(request, name, ctx, status_code=status_code)
 
@@ -306,9 +321,11 @@ async def wizard_scope(request: Request):
 @router.post("/wizard/target")
 async def wizard_target(request: Request):
     form = await request.form()
-    tid, err = add_target_from_form(request, form)
+    tid, err, token = add_target_from_form(request, form)
     if err:
         return redirect("/wizard", step=2, err=err)
+    if token:
+        return token_redirect(request, tid, token, "/wizard?step=4")
     return redirect("/wizard", step=3, ok="Target added. Run preflight next.")
 
 
@@ -330,12 +347,35 @@ def wizard_finish(request: Request):
 
 
 # ---------------------------------------------------------------------- targets
+def agent_states(request: Request, targets) -> dict[int, dict]:
+    """For each agent-mode target: its agent (if any), whether it's stale, a waiting token."""
+    s = state(request)
+    now, settings = s.clock(), s.db.get_settings()
+    out: dict[int, dict] = {}
+    for t in targets:
+        if not t.is_agent:
+            continue
+        agent = s.db.current_agent(t.id)
+        out[t.id] = {
+            "agent": agent,
+            "stale": bool(
+                agent
+                and agent.is_stale(now, settings["agent_poll_max"], settings["agent_stale_polls"])
+            ),
+            "waiting": s.db.pending_enrollment(t.id, now) is not None,
+        }
+    return out
+
+
 @router.get("/targets", response_class=HTMLResponse)
 def targets_page(request: Request):
+    targets = state(request).db.list_targets()
     return render(
         request,
         "targets.html",
-        targets=state(request).db.list_targets(),
+        targets=targets,
+        agents=agent_states(request, targets),
+        spoor_checks=spoor_checks(state(request).spoor_side, bool(targets)),
         edit=None,
         setup=setup(request),
     )
@@ -347,30 +387,41 @@ def target_edit_page(request: Request, target_id: int):
     t = s.db.get_target(target_id)
     if t is None:
         raise HTTPException(status_code=404)
+    targets = s.db.list_targets()
     return render(
-        request, "targets.html", targets=s.db.list_targets(), edit=t, setup=setup(request)
+        request,
+        "targets.html",
+        targets=targets,
+        agents=agent_states(request, targets),
+        edit=t,
+        setup=setup(request),
     )
 
 
 @router.post("/targets")
 async def target_add(request: Request):
     form = await request.form()
-    _, err = add_target_from_form(request, form)
+    tid, err, token = add_target_from_form(request, form)
     if err:
         return redirect("/targets", err=err)
+    if token:
+        return token_redirect(request, tid, token)
     return redirect("/targets", ok="Target added. Run preflight.")
 
 
 @router.post("/targets/{target_id}")
 async def target_update(request: Request, target_id: int):
     s = state(request)
-    if s.db.get_target(target_id) is None:
+    t = s.db.get_target(target_id)
+    if t is None:
         raise HTTPException(status_code=404)
     form = await request.form()
-    fields, err = target_fields(request, form, require_password=False)
+    fields, err = target_fields(request, form, require_password=False, agent=t.is_agent)
     if err:
         return redirect(f"/targets/{target_id}/edit", err=err)
     s.db.update_target(target_id, **fields)
+    if t.is_agent:
+        return redirect("/targets", ok="Target updated. Reinstall the agent if the host changed.")
     return redirect("/targets", ok="Target updated. Re-run preflight.")
 
 
@@ -387,28 +438,178 @@ def target_delete(request: Request, target_id: int):
             err=f"This target still has {pending} pending cleanup step(s). Let them finish "
             "(or use the kill switch) before deleting it.",
         )
+    agent = s.db.current_agent(target_id)
+    settings = s.db.get_settings()
+    if agent and not agent.is_stale(
+        s.clock(), settings["agent_poll_max"], settings["agent_stale_polls"]
+    ):
+        return redirect(
+            "/targets",
+            err="Uninstall the agent first, so it removes itself (task, files and account). "
+            "You can delete the target once it has, or if the machine is gone for good.",
+        )
     s.db.delete_target(target_id)
+    if agent:
+        return redirect(
+            "/targets",
+            ok=f"Target deleted. Its agent wasn't responding; if the machine comes back, the "
+            f"agent removes itself after {settings['agent_expiry_days']} days without reaching "
+            "Spoor (or run Uninstall-SpoorAgent.ps1 there).",
+        )
     return redirect("/targets", ok="Target deleted.")
 
 
+# ---------------------------------------------------------------------- agent install
+def agent_context(request: Request, t) -> dict:
+    from .agent_routes import spoor_url
+
+    s = state(request)
+    now = s.clock()
+    settings = s.db.get_settings()
+    pending = s.db.pending_enrollment(t.id, now)
+    agent = s.db.current_agent(t.id)
+    last = s.db.last_enrollment(t.id)
+    # "Agent removed" stays on the page until a newer install command is created.
+    removed = None if agent else s.db.last_agent(t.id, status="removed")
+    if removed and last and last["created_at"] > removed.enrolled_at:
+        removed = None
+    return {
+        "target": t,
+        "agent": agent,
+        "uninstalling": bool(agent and agent.status == "uninstalling"),
+        "cleanups_left": s.db.open_cleanup_count(t.id) if agent else 0,
+        "removed": removed,
+        "stale": bool(
+            agent and agent.is_stale(now, settings["agent_poll_max"], settings["agent_stale_polls"])
+        ),
+        "pending": pending,
+        "refused": last["refused_reason"] if last and not agent else None,
+        "install_cmd": None,  # set by the page route when it holds the fresh token
+        "spoor_url": spoor_url(request),
+        "now": now,
+    }
+
+
+@router.get("/targets/{target_id}/agent", response_class=HTMLResponse)
+def agent_install_page(request: Request, target_id: int, next: str = ""):  # noqa: A002
+    from .agent_routes import install_command, spoor_url
+
+    s = state(request)
+    t = s.db.get_target(target_id)
+    if t is None or not t.is_agent:
+        raise HTTPException(status_code=404)
+    ctx = agent_context(request, t)
+    token = request.cookies.get(f"spoor_enroll_{t.id}")
+    if ctx["pending"] and token and s.db.peek_enrollment_token(token, s.clock()):
+        ctx["install_cmd"] = install_command(spoor_url(request), token)
+    return render(
+        request,
+        "agent_install.html",
+        next=safe_next(next) if next else "",
+        run_as_choices=RUN_AS_CHOICES,
+        **ctx,
+    )
+
+
+@router.post("/targets/{target_id}/agent/token")
+async def agent_new_token(request: Request, target_id: int):
+    s = state(request)
+    t = s.db.get_target(target_id)
+    if t is None or not t.is_agent:
+        raise HTTPException(status_code=404)
+    form = await request.form()
+    run_as = str(form.get("run_as", RUN_AS_SERVICE_ACCOUNT))
+    if run_as not in RUN_AS_CHOICES:
+        return redirect(f"/targets/{target_id}/agent", err="Choose what the agent runs as.")
+    token = s.db.create_enrollment_token(target_id, run_as, s.clock())
+    return token_redirect(request, target_id, token, str(form.get("next", "")))
+
+
+def token_redirect(request: Request, target_id: int, token: str, next_path: str = ""):
+    """Show a fresh token once: it travels in a short-lived HttpOnly cookie, never in a URL."""
+    params = {"next": safe_next(next_path)} if next_path else {}
+    response = redirect(f"/targets/{target_id}/agent", **params)
+    response.set_cookie(
+        f"spoor_enroll_{target_id}",
+        token,
+        max_age=3600,
+        httponly=True,
+        samesite="strict",
+        path=f"/targets/{target_id}/agent",
+    )
+    return response
+
+
+@router.post("/targets/{target_id}/agent/uninstall")
+def agent_uninstall(request: Request, target_id: int):
+    """Run the target's pending cleanup now, then have the agent remove itself."""
+    from ..agent import service
+
+    s = state(request)
+    t = s.db.get_target(target_id)
+    if t is None or not t.is_agent:
+        raise HTTPException(status_code=404)
+    agent = s.db.current_agent(target_id)
+    if agent is None:
+        return redirect(f"/targets/{target_id}/agent", err="There is no agent to uninstall.")
+    if agent.status != "uninstalling":
+        done = service.begin_uninstall(s.db, agent, s.clock())
+        message = (
+            f"Uninstalling. {done['cleanup']} cleanup step(s) run first"
+            if done["cleanup"]
+            else "Uninstalling"
+        )
+        return redirect(
+            f"/targets/{target_id}/agent",
+            ok=f"{message}; then the agent removes its task, files and account at its next "
+            "check-in.",
+        )
+    return redirect(f"/targets/{target_id}/agent")
+
+
+@router.get("/targets/{target_id}/agent/status", response_class=HTMLResponse)
+def agent_status_partial(request: Request, target_id: int):
+    s = state(request)
+    t = s.db.get_target(target_id)
+    if t is None or not t.is_agent:
+        raise HTTPException(status_code=404)
+    return render(request, "_agent_status.html", **agent_context(request, t))
+
+
 @router.post("/targets/{target_id}/preflight", response_class=HTMLResponse)
-def target_preflight(request: Request, target_id: int):
+def target_preflight(request: Request, target_id: int, network_only: bool = False):
+    """Run preflight v2 for one target. ``network_only`` skips everything that needs a login."""
     s = state(request)
     t = s.db.get_target(target_id)
     if t is None:
         raise HTTPException(status_code=404)
+    now = s.clock()
+    if t.is_agent:
+        # Nothing to probe from here: re-read the agent's last report (staleness is live).
+        agent = s.db.current_agent(t.id)
+        if agent is not None:
+            save_agent_report(s.db, t.id, agent, now, s.spoor_side)
+        return render(request, "_preflight.html", target=s.db.get_target(target_id))
     settings = s.db.get_settings()
-    overall, checks = run_preflight(
+    report = run_preflight(
         host=t.host,
-        creds=s.db.credentials(t),
+        creds=None if network_only else s.db.credentials(t),
         scope_cidrs=settings["scope_cidrs"],
         channels=settings["channels"],
         executors=s.scheduler.executors,
-        now=s.clock(),
+        now=now,
+        spoor=s.spoor_side,
+        targets_exist=True,
         resolver=s.resolver,
+        sink_hit=s.db.preflight_hit,
         **getattr(s, "preflight_overrides", {}),
     )
-    s.db.set_preflight(target_id, overall, checks, s.clock())
+    status = report.status
+    if network_only and status == "unknown" and t.preflight_status in ("pass", "warn"):
+        status = t.preflight_status  # a clean network test doesn't undo an earlier full pass
+    s.db.set_preflight(target_id, status, report.to_dict(), now)
+    if report.sink_reachable is not None:
+        s.db.set_sink_reachable(target_id, report.sink_reachable)
     return render(request, "_preflight.html", target=s.db.get_target(target_id))
 
 
@@ -489,15 +690,20 @@ def save_scope(request: Request, text: str) -> str | None:
     return None
 
 
-def target_fields(request: Request, form, require_password: bool) -> tuple[dict, str | None]:
+def target_fields(
+    request: Request, form, require_password: bool, agent: bool = False
+) -> tuple[dict, str | None]:
+    """Validated target fields. Agent-mode targets have no credentials (the agent enrolls)."""
     host = str(form.get("host", "")).strip()
-    username = str(form.get("username", "")).strip()
-    password = str(form.get("password", ""))
-    domain = str(form.get("domain", "")).strip()
+    username = "" if agent else str(form.get("username", "")).strip()
+    password = "" if agent else str(form.get("password", ""))
+    domain = "" if agent else str(form.get("domain", "")).strip()
     name = str(form.get("name", "")).strip() or host
-    if not host or not username:
+    if not host:
+        return {}, "Host is required."
+    if not agent and not username:
         return {}, "Host and username are required."
-    if require_password and not password:
+    if not agent and require_password and not password:
         return {}, "Password is required."
     settings = state(request).db.get_settings()
     scope = check_host(host, settings["scope_cidrs"], state(request).resolver)
@@ -512,11 +718,26 @@ def target_fields(request: Request, form, require_password: bool) -> tuple[dict,
     }, None
 
 
-def add_target_from_form(request: Request, form) -> tuple[int | None, str | None]:
-    fields, err = target_fields(request, form, require_password=True)
+def add_target_from_form(request: Request, form) -> tuple[int | None, str | None, str | None]:
+    """Create a target from the add form. Returns (target id, error, enrollment token).
+
+    Agent-mode targets get a one-time enrollment token straight away (shown once, then only
+    its hash is kept); agentless targets return None for the token.
+    """
+    mode = str(form.get("mode", DEFAULT_MODE))
+    if mode not in MODES:
+        return None, "Choose agent or agentless.", None
+    agent = mode == AGENT
+    fields, err = target_fields(request, form, require_password=True, agent=agent)
     if err:
-        return None, err
+        return None, err, None
     s = state(request)
+    if agent:
+        run_as = str(form.get("run_as", RUN_AS_SERVICE_ACCOUNT))
+        if run_as not in RUN_AS_CHOICES:
+            return None, "Choose what the agent runs as.", None
+        tid = s.db.add_agent_target(name=fields["name"], host=fields["host"], now=s.clock())
+        return tid, None, s.db.create_enrollment_token(tid, run_as, s.clock())
     tid = s.db.add_target(
         name=fields["name"],
         host=fields["host"],
@@ -525,7 +746,7 @@ def add_target_from_form(request: Request, form) -> tuple[int | None, str | None
         domain=fields["domain"],
         now=s.clock(),
     )
-    return tid, None
+    return tid, None, None
 
 
 def _int(form, key: str, lo: int, hi: int, default: int) -> int:
@@ -533,6 +754,15 @@ def _int(form, key: str, lo: int, hi: int, default: int) -> int:
         return max(lo, min(hi, int(float(str(form.get(key, default))))))
     except ValueError:
         return default
+
+
+# Agent settings: (key, lowest, highest) accepted from the Settings form.
+AGENT_LIMITS = (
+    ("agent_poll_min", 5, 3600),
+    ("agent_poll_max", 5, 3600),
+    ("agent_stale_polls", 2, 100),
+    ("agent_expiry_days", 1, 365),
+)
 
 
 def save_settings_from_form(request: Request, form, include_schedule: bool = False) -> str | None:
@@ -573,5 +803,12 @@ def save_settings_from_form(request: Request, form, include_schedule: bool = Fal
         )
         if values["syslog_enabled"] and not values["syslog_host"]:
             return "Syslog forwarding needs a destination host."
+        current = state(request).db.get_settings()
+        for key, lo, hi in AGENT_LIMITS:
+            if key in form:  # a form without the Agents section leaves them alone
+                values[key] = _int(form, key, lo, hi, current[key])
+        poll_min = values.get("agent_poll_min", current["agent_poll_min"])
+        if values.get("agent_poll_max", current["agent_poll_max"]) < poll_min:
+            return "The agent poll maximum must be at least the minimum."
     state(request).db.update_settings(**values)
     return None

@@ -57,8 +57,15 @@
     <details>
       <summary class="card-head" style="cursor: pointer"><h2>{{ ui.icon("search") }} Hunting pivots</h2><span class="hint">Where to start looking</span></summary>
       <ul class="card-body pivots">
+        {% if campaign.mode == 'agent' %}
+        <li>Process creations whose parent is <code>powershell.exe</code> running <code>%ProgramData%\Spoor\agent.ps1</code>
+          (the agent itself is known Spoor infrastructure: find what it <em>launched</em>)</li>
+        <li>Activity under the <code>spoor-agent</code> account (or SYSTEM), not a network logon: nothing logs in from outside</li>
+        <li>The agent's periodic HTTP polls to the Spoor host are setup, not campaign traffic</li>
+        {% else %}
         <li>Process creations whose parent is <code>wsmprovhost.exe</code>, <code>winrshost.exe</code> or <code>WmiPrvSE.exe</code></li>
         <li>Logons 4624 type 3 and 4672 from the Spoor host</li>
+        {% endif %}
         <li>Encoded PowerShell (4104, Sysmon 1), new scheduled tasks (4698), Run-key writes (Sysmon 13)</li>
         <li>HTTP to the Spoor host on <code>/sink/…</code>, DNS lookups for <code>*.invalid</code></li>
         <li>New files in <code>%TEMP%</code>, <code>Compress-Archive</code></li>
@@ -80,6 +87,9 @@
       </div>
     </div>
     <div class="card-body">
+      {% if key.campaign.notes %}
+      <div class="callout info" style="margin-bottom: var(--s-3)">{{ ui.icon("info") }}<div>{% for n in key.campaign.notes %}{{ n }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div></div>
+      {% endif %}
       <div class="legend" aria-label="Tactic colours">
         {% for t in key.timeline|selectattr("category", "equalto", "attack")|map(attribute="tactic")|unique %}
         <span style="--tc: var(--t-{{ t }}, var(--t-benign))"><i></i>{{ t }}</span>
@@ -102,11 +112,12 @@
             <div class="tl-sub">
               <span class="tl-clock mono">{{ (r.time or '')[11:19] }}</span>
               {% if r.category == 'attack' %}<span class="tl-tactic">{{ r.tactic }}</span>{% endif %}
-              <span>{{ r.channel|upper }}</span>
+              <span title="Mode and channel">{{ "Agent" if r.mode == "agent" else "Agentless · " ~ (r.channel|upper) }}</span>
               <span class="mono">{{ r.source }} → {{ r.target }}</span>
               {% if r.account %}<span class="mono">{{ r.account }}</span>{% endif %}
               {% if r.exit_code is not none %}<span class="mono">rc={{ r.exit_code }}</span>{% endif %}
             </div>
+            {% if r.note %}<div class="tl-note">{{ ui.icon("info") }} {{ r.note }}</div>{% endif %}
             <details class="tl-cmd">
               <summary>{{ ui.icon("chevron-right") }} Command{% if r.output or r.error %} &amp; output{% endif %}{% if r.sink_hits %} · {{ r.sink_hits|length }} sink hit{{ 's' if r.sink_hits|length != 1 }}{% endif %}
                 <span class="tl-preview">{{ r.command_as_run[:160] }}</span></summary>

@@ -48,6 +48,7 @@ def test_answer_key_shape(db, campaign, clock):
         "tactic",
         "attack_id",
         "technique",
+        "mode",
         "channel",
         "source",
         "target",
@@ -58,6 +59,7 @@ def test_answer_key_shape(db, campaign, clock):
     assert key["timeline"]
     for row in key["timeline"]:
         assert row_keys <= set(row)
+        assert row["mode"] == "agentless"  # this campaign ran over WinRM/WMI
         assert row["category"] in ("attack", "noise", "cleanup")
         assert row["source"] == "192.168.56.2"
         assert row["account"] == ".\\spoor-svc"

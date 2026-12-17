@@ -1,34 +1,98 @@
 {% import "_macros.html" as ui %}
-{#- Target fields. Params: t (Target or None), action, submit, drawer (bool), back (url or None). -#}
+{#- Target fields. Params: t (Target or None), action, submit, drawer (bool), back (url or None),
+    prep (bool, optional: show what to run on the target first, per mode).
+    A new target chooses its mode; an existing target keeps the mode it was created with. -#}
+{% set fid = t.id if t else 'new' %}
+{% set agent_edit = t and t.is_agent %}
 <form method="post" action="{{ action }}" autocomplete="off">
   <div class="{{ 'drawer-body' if drawer else '' }} stack">
+    {% if not t %}
+    <div class="field">
+      <span class="label" id="tf-mode-{{ fid }}">How Spoor reaches it</span>
+      <div class="segmented" role="radiogroup" aria-labelledby="tf-mode-{{ fid }}">
+        <label><input type="radio" name="mode" value="agent" data-mode-switch {% if DEFAULT_MODE == 'agent' %}checked{% endif %}><span>Agent</span></label>
+        <label><input type="radio" name="mode" value="agentless" data-mode-switch {% if DEFAULT_MODE == 'agentless' %}checked{% endif %}><span>Agentless</span></label>
+      </div>
+      <div class="mode-compare" aria-label="Agent and agentless compared">
+        <div class="mode-card">
+          <strong>{{ ui.icon("terminal") }} Agent</strong>
+          <ul>
+            <li><b>Setup:</b> easiest. Paste one command in an elevated PowerShell on the target.</li>
+            <li><b>Network:</b> one outbound port, target → Spoor (TCP {{ SPOOR_PORT }}). No inbound rules.</li>
+            <li><b>Installs:</b> a PowerShell script, a scheduled task and (by default) a <code>spoor-agent</code> account, all removed by Uninstall.</li>
+            <li><b>Telemetry:</b> techniques run locally, with a <code>powershell.exe</code> parent (like an implant).</li>
+          </ul>
+        </div>
+        <div class="mode-card">
+          <strong>{{ ui.icon("plug") }} Agentless</strong>
+          <ul>
+            <li><b>Setup:</b> run <code>Enable-SpoorTarget.ps1</code> once, then give Spoor an admin account.</li>
+            <li><b>Network:</b> inbound WinRM 5985 and/or WMI (135, 445 + dynamic RPC) from Spoor.</li>
+            <li><b>Installs:</b> nothing.</li>
+            <li><b>Telemetry:</b> remote execution: <code>wsmprovhost.exe</code> / <code>WmiPrvSE.exe</code> parents and network logons (4624 type 3).</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    {% endif %}
     <div class="form-grid">
       <div class="field">
-        <label class="label" for="tf-host-{{ t.id if t else 'new' }}">Host or IP</label>
-        <input class="input mono" id="tf-host-{{ t.id if t else 'new' }}" name="host" {% if drawer %}autofocus{% endif %} required value="{{ t.host if t else '' }}" placeholder="192.168.56.10" spellcheck="false">
+        <label class="label" for="tf-host-{{ fid }}">Host or IP</label>
+        <input class="input mono" id="tf-host-{{ fid }}" name="host" {% if drawer %}autofocus{% endif %} required value="{{ t.host if t else '' }}" placeholder="192.168.56.10" spellcheck="false">
         <span class="hint">Must be inside your scope ({{ settings.scope_cidrs|join(', ') or 'not set' }}).</span>
       </div>
       <div class="field">
-        <label class="label" for="tf-name-{{ t.id if t else 'new' }}">Display name <span class="opt">(optional)</span></label>
-        <input class="input" id="tf-name-{{ t.id if t else 'new' }}" name="name" value="{{ t.name if t else '' }}" placeholder="win10-lab">
+        <label class="label" for="tf-name-{{ fid }}">Display name <span class="opt">(optional)</span></label>
+        <input class="input" id="tf-name-{{ fid }}" name="name" value="{{ t.name if t else '' }}" placeholder="win10-lab">
       </div>
     </div>
-    <div class="form-grid">
+
+    {% if not t %}
+    <fieldset class="stack plain-fieldset" data-mode-only="agent">
       <div class="field">
-        <label class="label" for="tf-user-{{ t.id if t else 'new' }}">Username</label>
-        <input class="input mono" id="tf-user-{{ t.id if t else 'new' }}" name="username" required value="{{ t.username if t else '' }}" placeholder="spoor-svc" autocomplete="off" spellcheck="false">
+        <label class="label" for="tf-runas-{{ fid }}">Agent runs as</label>
+        <select class="input" id="tf-runas-{{ fid }}" name="run_as">
+          <option value="spoor-agent" selected>spoor-agent: a dedicated local admin (recommended)</option>
+          <option value="SYSTEM">SYSTEM</option>
+        </select>
+        <span class="hint">A dedicated account gives HKCU techniques a real user profile. It is denied
+          interactive and RDP logon, and its password lives only in Task Scheduler.</span>
+      </div>
+    </fieldset>
+    {% endif %}
+
+    {% if not t and prep %}
+    <div class="callout info" data-mode-only="agentless" {% if DEFAULT_MODE == 'agent' %}hidden{% endif %}>{{ ui.icon("terminal") }}
+      <div><strong>Prepare the VM first</strong>
+        Run this on the target as Administrator (it enables WinRM/WMI for Spoor's address only):
+        <div class="code mt-2"><pre>scripts\Enable-SpoorTarget.ps1 -SpoorHost {{ advertise_host }}</pre>{{ ui.copy_button("scripts\\Enable-SpoorTarget.ps1 -SpoorHost " ~ advertise_host, "Copy command") }}</div>
+      </div>
+    </div>
+    <p class="hint" data-mode-only="agent" {% if DEFAULT_MODE != 'agent' %}hidden{% endif %}>Next you get a one-line install command for the target. It's valid for an hour and works once.</p>
+    {% endif %}
+
+    {% if not agent_edit %}
+    <fieldset class="stack plain-fieldset" {% if not t %}data-mode-only="agentless"{% if DEFAULT_MODE == 'agent' %} hidden disabled{% endif %}{% endif %}>
+      <div class="form-grid">
+        <div class="field">
+          <label class="label" for="tf-user-{{ fid }}">Username</label>
+          <input class="input mono" id="tf-user-{{ fid }}" name="username" required value="{{ t.username if t else '' }}" placeholder="spoor-svc" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="field">
+          <label class="label" for="tf-domain-{{ fid }}">Domain <span class="opt">(optional)</span></label>
+          <input class="input mono" id="tf-domain-{{ fid }}" name="domain" value="{{ t.domain if t else '' }}" placeholder="LAB" spellcheck="false">
+        </div>
       </div>
       <div class="field">
-        <label class="label" for="tf-domain-{{ t.id if t else 'new' }}">Domain <span class="opt">(optional)</span></label>
-        <input class="input mono" id="tf-domain-{{ t.id if t else 'new' }}" name="domain" value="{{ t.domain if t else '' }}" placeholder="LAB" spellcheck="false">
+        <label class="label" for="tf-pass-{{ fid }}">Password</label>
+        <input class="input" id="tf-pass-{{ fid }}" name="password" type="password" {% if not t %}required{% endif %} autocomplete="new-password"
+               placeholder="{{ 'Leave blank to keep the current password' if t else 'Lab-only local admin password' }}">
+        <span class="hint">{{ ui.icon("lock") }} Encrypted at rest. Spoor never shows it again.</span>
       </div>
-    </div>
-    <div class="field">
-      <label class="label" for="tf-pass-{{ t.id if t else 'new' }}">Password</label>
-      <input class="input" id="tf-pass-{{ t.id if t else 'new' }}" name="password" type="password" {% if not t %}required{% endif %} autocomplete="new-password"
-             placeholder="{{ 'Leave blank to keep the current password' if t else 'Lab-only local admin password' }}">
-      <span class="hint">{{ ui.icon("lock") }} Encrypted at rest. Spoor never shows it again.</span>
-    </div>
+    </fieldset>
+    {% else %}
+    <p class="hint">Agent mode: no credentials. If the host changes, reinstall the agent from its install page.</p>
+    {% endif %}
   </div>
   {% if drawer %}
   <div class="drawer-foot">

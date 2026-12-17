@@ -47,26 +47,20 @@
 
     {% elif step == 2 %}
       <h1>First target</h1>
-      <p class="lead">A Windows VM you own, with a lab-only local admin account such as <code>spoor-svc</code>.</p>
-      <div class="callout info" style="margin-bottom: var(--s-6)">{{ ui.icon("terminal") }}
-        <div><strong>Prepare the VM first</strong>
-          Run this on the target as Administrator:
-          <div class="code mt-2"><pre>scripts\Enable-SpoorTarget.ps1 -SpoorHost {{ advertise_host }}</pre>{{ ui.copy_button("scripts\\Enable-SpoorTarget.ps1 -SpoorHost " ~ advertise_host, "Copy command") }}</div>
-        </div>
-      </div>
+      <p class="lead">A Windows VM you own. Choose how Spoor reaches it: an agent you paste onto it, or agentless remote execution with an admin account.</p>
       {% if targets %}
       <div class="field">
         <span class="label">Your targets</span>
         <ul class="target-pick">
           {% for t in targets %}
-          <li><span class="target-name"><strong>{{ t.name }}</strong><span class="sub">{{ t.host }} · {{ t.account }}</span></span>{{ ui.badge(t.preflight_status) }}</li>
+          <li><span class="target-name"><strong>{{ t.name }}</strong><span class="sub">{{ t.host }} · {{ 'agent' if t.is_agent else t.account }}</span></span>{{ ui.badge(t.preflight_status) }}</li>
           {% endfor %}
         </ul>
       </div>
       <details class="add-another">
         <summary class="btn btn-secondary btn-sm">{{ ui.icon("plus") }} Add another target</summary>
         <div class="mt-4">
-          {% with t=None, action="/wizard/target", submit="Add target", drawer=False, back=None %}{% include "_target_form.html" %}{% endwith %}
+          {% with t=None, action="/wizard/target", submit="Add target", drawer=False, back=None, prep=True %}{% include "_target_form.html" %}{% endwith %}
         </div>
       </details>
       <div class="form-actions mt-6">
@@ -74,7 +68,7 @@
         <a class="btn btn-primary" href="/wizard?step=3">Next {{ ui.icon("arrow-right") }}</a>
       </div>
       {% else %}
-      {% with t=None, action="/wizard/target", submit="Add target", drawer=False, back="/wizard?step=1" %}{% include "_target_form.html" %}{% endwith %}
+      {% with t=None, action="/wizard/target", submit="Add target", drawer=False, back="/wizard?step=1", prep=True %}{% include "_target_form.html" %}{% endwith %}
       {% endif %}
 
     {% elif step == 3 %}

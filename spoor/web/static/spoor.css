@@ -170,8 +170,14 @@ svg { flex-shrink: 0; }
 .sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 0 var(--s-2) var(--s-5); }
 .brand { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--text); text-decoration: none; }
 .brand:hover { text-decoration: none; }
-.brand-mark { width: 28px; height: 28px; color: var(--accent); }
-.wordmark { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
+/* Logos are PNGs with transparent backgrounds; each has a light-theme twin. */
+.logo { display: block; height: auto; max-width: 100%; }
+.logo.on-light { display: none; }
+[data-theme="light"] .logo.on-dark { display: none; }
+[data-theme="light"] .logo.on-light { display: block; }
+.logo-sidebar { height: 28px; width: auto; }
+.logo-mark { height: 28px; width: auto; }
+.logo-lockup { height: 48px; width: auto; margin: 0 auto; }
 
 .nav { display: flex; flex-direction: column; gap: 2px; }
 .nav a {
@@ -839,3 +845,7 @@ details:not([open]) > summary.card-head { border-bottom: 0; }
 .add-another[open] > summary { display: none; }
 .segmented a { text-decoration: none; }
 .segmented a[aria-current] span { background: var(--raised); color: var(--text); box-shadow: inset 0 0 0 1px var(--border-strong); }
+
+/* Wizard / login: the centred lockup */
+.wizard-top { margin-bottom: var(--s-4); }
+.wizard-logo { display: flex; justify-content: center; margin-bottom: var(--s-8); }

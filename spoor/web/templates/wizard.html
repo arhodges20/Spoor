@@ -4,12 +4,13 @@
 {% block body %}
 <div class="wizard-page">
   <div class="wizard-top">
-    <span class="brand">{{ ui.logo_mark() }}{{ ui.wordmark() }}</span>
+    <span class="theme-spacer" aria-hidden="true"></span>
     <div class="row">
       <a class="btn btn-ghost btn-sm" href="/">Skip for now {{ ui.icon("arrow-right") }}</a>
       <button type="button" class="btn btn-ghost btn-icon btn-sm theme-toggle" data-theme-toggle aria-label="Toggle theme">{{ ui.icon("moon", "i-moon") }}{{ ui.icon("sun", "i-sun") }}</button>
     </div>
   </div>
+  <div class="wizard-logo">{{ ui.logo("lockup") }}</div>
 
   {#- Ticks reflect real progress (from the Get started checklist), not just steps visited. -#}
   {% set real_done = {1: setup.steps[0].done, 2: setup.steps[1].done, 3: setup.steps[2].done} %}

@@ -345,3 +345,30 @@ def test_empty_states_point_to_next_action(fresh):
     app.state.db.update_settings(scope_cidrs=["192.168.56.0/24"])
     assert 'data-open-dialog="add-target"' in c.get("/targets").text
     assert "/targets#add-target" in c.get("/campaigns").text
+
+
+# ---------------------------------------------------------------------- brand assets
+def test_brand_icons_and_manifest_are_linked_and_served(fresh):
+    import re
+
+    c, _ = fresh
+    page = c.get("/").text
+    assert "favicon.svg" not in page
+    linked = re.findall(r'(?:href|src)="(/static/[^"]+\.(?:ico|png|webmanifest))"', page)
+    for path in {
+        "/static/favicon.ico",
+        "/static/favicon-32.png",
+        "/static/apple-touch-icon.png",
+        "/static/site.webmanifest",
+        "/static/logo-sidebar.png",
+        "/static/logo-sidebar-light.png",
+        "/static/logo-mark.png",
+    }:
+        assert path in linked, path
+    for path in set(linked):
+        assert c.get(path).status_code == 200, path
+    manifest = c.get("/static/site.webmanifest").json()
+    assert manifest["name"] == "Spoor" and manifest["theme_color"] == "#0F1115"
+    for icon in manifest["icons"]:
+        assert c.get(icon["src"]).status_code == 200
+    assert "/static/logo-lockup.png" in c.get("/wizard").text

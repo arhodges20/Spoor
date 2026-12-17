@@ -1,6 +1,11 @@
 # Spoor
 
-<p align="center"><em>[ logo: Gila monster mark, coming soon ]</em></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/spoor-lockup-transparent.png">
+    <img src="assets/brand/spoor-lockup.png" width="480" alt="Spoor: a Gila monster lizard beside the Spoor wordmark">
+  </picture>
+</p>
 
 > **Spoor** (rhymes with "poor"): the tracks an animal leaves for a hunter to follow.
 >

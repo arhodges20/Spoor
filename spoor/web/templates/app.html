@@ -3,13 +3,13 @@
 {% set nav = [("/", "Dashboard", "dashboard"), ("/campaigns", "Campaigns", "campaigns"), ("/targets", "Targets", "targets"), ("/settings", "Settings", "settings")] %}
 <div class="app">
   <header class="mobile-bar">
-    <a href="/" class="brand" aria-label="Spoor dashboard">{{ ui.logo_mark() }}{{ ui.wordmark() }}</a>
+    <a href="/" class="brand" aria-label="Spoor dashboard">{{ ui.logo("mark") }}</a>
     <button type="button" class="btn btn-ghost btn-icon" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="Menu">{{ ui.icon("menu") }}</button>
   </header>
 
   <aside class="sidebar" id="sidebar" aria-label="Primary">
     <div class="sidebar-head">
-      <a href="/" class="brand" aria-label="Spoor dashboard">{{ ui.logo_mark() }}{{ ui.wordmark() }}</a>
+      <a href="/" class="brand" aria-label="Spoor dashboard">{{ ui.logo("sidebar") }}</a>
     </div>
     <nav class="nav">
       {% for href, label, ic in nav %}

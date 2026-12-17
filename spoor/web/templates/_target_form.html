@@ -1,5 +1,6 @@
 {% import "_macros.html" as ui %}
-{#- Target fields. Params: t (Target or None), action, submit, drawer (bool), back (url or None).
+{#- Target fields. Params: t (Target or None), action, submit, drawer (bool), back (url or None),
+    prep (bool, optional: show what to run on the target first, per mode).
     A new target chooses its mode; an existing target keeps the mode it was created with. -#}
 {% set fid = t.id if t else 'new' %}
 {% set agent_edit = t and t.is_agent %}
@@ -12,12 +13,26 @@
         <label><input type="radio" name="mode" value="agent" data-mode-switch {% if DEFAULT_MODE == 'agent' %}checked{% endif %}><span>Agent</span></label>
         <label><input type="radio" name="mode" value="agentless" data-mode-switch {% if DEFAULT_MODE == 'agentless' %}checked{% endif %}><span>Agentless</span></label>
       </div>
-      <span class="hint">
-        <strong>Agent</strong>: paste one command on the target. It only needs to reach Spoor
-        (one outbound port); telemetry shows a local implant (<code>powershell.exe</code> parent).
-        <strong>Agentless</strong>: nothing installed, but needs inbound WinRM/WMI; telemetry
-        shows real remote execution (<code>wsmprovhost.exe</code> / <code>WmiPrvSE.exe</code>).
-      </span>
+      <div class="mode-compare" aria-label="Agent and agentless compared">
+        <div class="mode-card">
+          <strong>{{ ui.icon("terminal") }} Agent</strong>
+          <ul>
+            <li><b>Setup:</b> easiest. Paste one command in an elevated PowerShell on the target.</li>
+            <li><b>Network:</b> one outbound port, target → Spoor (TCP {{ SPOOR_PORT }}). No inbound rules.</li>
+            <li><b>Installs:</b> a PowerShell script, a scheduled task and (by default) a <code>spoor-agent</code> account, all removed by Uninstall.</li>
+            <li><b>Telemetry:</b> techniques run locally, with a <code>powershell.exe</code> parent (like an implant).</li>
+          </ul>
+        </div>
+        <div class="mode-card">
+          <strong>{{ ui.icon("plug") }} Agentless</strong>
+          <ul>
+            <li><b>Setup:</b> run <code>Enable-SpoorTarget.ps1</code> once, then give Spoor an admin account.</li>
+            <li><b>Network:</b> inbound WinRM 5985 and/or WMI (135, 445 + dynamic RPC) from Spoor.</li>
+            <li><b>Installs:</b> nothing.</li>
+            <li><b>Telemetry:</b> remote execution: <code>wsmprovhost.exe</code> / <code>WmiPrvSE.exe</code> parents and network logons (4624 type 3).</li>
+          </ul>
+        </div>
+      </div>
     </div>
     {% endif %}
     <div class="form-grid">
@@ -44,6 +59,16 @@
           interactive and RDP logon, and its password lives only in Task Scheduler.</span>
       </div>
     </fieldset>
+    {% endif %}
+
+    {% if not t and prep %}
+    <div class="callout info" data-mode-only="agentless" {% if DEFAULT_MODE == 'agent' %}hidden{% endif %}>{{ ui.icon("terminal") }}
+      <div><strong>Prepare the VM first</strong>
+        Run this on the target as Administrator (it enables WinRM/WMI for Spoor's address only):
+        <div class="code mt-2"><pre>scripts\Enable-SpoorTarget.ps1 -SpoorHost {{ advertise_host }}</pre>{{ ui.copy_button("scripts\\Enable-SpoorTarget.ps1 -SpoorHost " ~ advertise_host, "Copy command") }}</div>
+      </div>
+    </div>
+    <p class="hint" data-mode-only="agent" {% if DEFAULT_MODE != 'agent' %}hidden{% endif %}>Next you get a one-line install command for the target. It's valid for an hour and works once.</p>
     {% endif %}
 
     {% if not agent_edit %}

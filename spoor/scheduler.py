@@ -4,7 +4,8 @@ Each tick does three things, in order:
 1. **Housekeeping**: skip stale steps, mark lost ones, close finished campaigns.
 2. **Continuous mode**: start a new random campaign when one is due.
 3. **Dispatch**: hand due steps to a small worker pool (max 4 at once, one per target),
-   re-checking scope right before each execution. While paused, only cleanup runs.
+   re-checking scope right before each execution. While paused, only cleanup runs, plus
+   manual campaigns started during this pause ("Run campaign now" works while paused).
 """
 
 from __future__ import annotations
@@ -221,7 +222,11 @@ class Scheduler:
         settings = self.db.get_settings()
         target = self.db.get_target(plan.target_id)
         snapshot = asdict(campaign_settings(settings, self.config.sink_url))
-        cid = self.db.create_campaign(plan, target, snapshot, trigger, self.clock())
+        # Started by hand while paused: it runs anyway, until the next pause.
+        paused_run = settings["pause_seq"] if settings["paused"] and trigger == "manual" else None
+        cid = self.db.create_campaign(
+            plan, target, snapshot, trigger, self.clock(), paused_run=paused_run
+        )
         log.info("campaign %s created: seed=%s persona=%s", cid, plan.seed, plan.profile)
         return cid
 
@@ -271,14 +276,17 @@ class Scheduler:
     # ------------------------------------------------------------------ dispatch
     def dispatch(self, now: float) -> list[Future]:
         with self._dispatch_lock:
-            paused = self.db.get_settings()["paused"]
+            settings = self.db.get_settings()
+            paused = settings["paused"]
             busy = self.db.busy_target_ids()
             in_flight = self.db.query_one(
                 "SELECT COUNT(*) AS n FROM steps WHERE status='dispatched' AND channel != ?",
                 (AGENT_CHANNEL,),
             )["n"]
             futures: list[Future] = []
-            for step in self.db.due_steps(now, cleanup_only=paused):
+            for step in self.db.due_steps(
+                now, cleanup_only=paused, pause_seq=settings["pause_seq"] if paused else None
+            ):
                 if step["channel"] == AGENT_CHANNEL:
                     continue  # pulled by the target's agent (spoor/agent/service.py)
                 if in_flight >= self.max_workers:

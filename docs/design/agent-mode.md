@@ -224,6 +224,15 @@ Reuses `spoor/scope.py`. Tests cover the verified, NAT, mismatched-private and p
 
 - **Pause**: the scheduler stops handing out new *attack* steps; **cleanup steps still poll out and
   run** (safety rule 6). The agent itself has no say — it just polls and runs what it's given.
+
+  *As built (phase 10):* pause holds the campaigns that were running when it was switched on, but
+  **"Run campaign now" works while paused**. Before this, a fresh install (which starts paused,
+  rule 5) could create a manual campaign whose attack steps never ran. Each switch into paused bumps
+  a `pause_seq` setting; a manual campaign started while paused records the current value in
+  `campaigns.paused_run`, and `due_steps(..., pause_seq=...)` lets that campaign's steps through
+  until the next pause. Automatic campaigns are never created while paused. Cleanup always runs;
+  the kill switch still aborts everything pending. The same rule applies to both modes (the
+  scheduler's dispatch and the agent's `next_task` share `due_steps`).
 - **Kill switch**: aborts pending steps and runs pending cleanups immediately, same as agentless.
   The next poll returns the cleanup steps (and a `control: "killed"` hint so the agent can quiet
   its loop).
@@ -468,6 +477,20 @@ As built (phase 9):
     accounts.
 
   The downloadable fix script still bundles the target-side sections only.
+
+### 5.7 UI as built (phase 10)
+
+- **Mode choice:** the target form (Targets page and wizard step 2) shows an Agent/Agentless
+  segmented control above a two-card comparison (setup, network, what gets installed, telemetry).
+  Fields and the setup hint follow the choice: agent targets get the "runs as" picker and a note
+  that a single-use, one-hour install command comes next; agentless targets get the credentials
+  and the `Enable-SpoorTarget.ps1` callout.
+- **Settings → Agents:** poll interval (min/max jitter), stale-after (missed polls) and
+  self-uninstall days, each range-checked server-side (max ≥ min).
+- **Campaign detail:** the hunting pivots depend on the campaign's mode: `powershell.exe`
+  running `agent.ps1` as the parent and `spoor-agent`/SYSTEM as the account for agent campaigns;
+  `wsmprovhost.exe`/`WmiPrvSE.exe` and type-3 logons for agentless. The agent's own polls are
+  called out as setup traffic, not campaign activity.
 
 ---
 

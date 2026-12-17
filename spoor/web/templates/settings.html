@@ -70,6 +70,37 @@
     </div>
   </section>
 
+  <section class="settings-section" id="agents" aria-labelledby="sec-agents">
+    <div>
+      <h2 class="sec-title" id="sec-agents">{{ ui.icon("terminal") }} Agents</h2>
+      <p class="sec-desc">How often agents poll Spoor for steps, when one counts as stale, and when an agent
+        that can't reach Spoor removes itself. Agents pick up changes at their next check-in.</p>
+    </div>
+    <div class="stack">
+      <div class="form-grid-3">
+        <div class="field">
+          <label class="label" for="agent_poll_min">Poll every <span class="opt">(min s)</span></label>
+          <input class="input mono" type="number" id="agent_poll_min" name="agent_poll_min" min="5" max="3600" value="{{ settings.agent_poll_min }}">
+        </div>
+        <div class="field">
+          <label class="label" for="agent_poll_max">…to <span class="opt">(max s)</span></label>
+          <input class="input mono" type="number" id="agent_poll_max" name="agent_poll_max" min="5" max="3600" value="{{ settings.agent_poll_max }}">
+        </div>
+        <div class="field">
+          <label class="label" for="agent_stale_polls">Stale after <span class="opt">(missed polls)</span></label>
+          <input class="input mono" type="number" id="agent_stale_polls" name="agent_stale_polls" min="2" max="100" value="{{ settings.agent_stale_polls }}">
+        </div>
+      </div>
+      <div class="field" style="max-width: 16rem">
+        <label class="label" for="agent_expiry_days">Self-uninstall after <span class="opt">(days)</span></label>
+        <input class="input mono" type="number" id="agent_expiry_days" name="agent_expiry_days" min="1" max="365" value="{{ settings.agent_expiry_days }}">
+      </div>
+      <p class="hint">Each poll waits a random time between the two values (jitter), like real implants do. A stale agent's
+        target gets no new campaigns. An agent that hasn't reached Spoor for the self-uninstall period removes its task,
+        files and account on its own, so a forgotten VM doesn't keep one forever.</p>
+    </div>
+  </section>
+
   <section class="settings-section" id="integrations" aria-labelledby="sec-int">
     <div>
       <h2 class="sec-title" id="sec-int">{{ ui.icon("plug") }} Integrations</h2>

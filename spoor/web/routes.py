@@ -110,6 +110,8 @@ def render(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLRe
     ctx.setdefault("err", request.query_params.get("err"))
     ctx["settings"] = ctx.get("settings") or request.app.state.db.get_settings()
     ctx["now"] = request.app.state.clock()
+    ctx.setdefault("advertise_host", request.app.state.config.advertise_host)
+    ctx.setdefault("SPOOR_PORT", request.app.state.config.port)
     ctx["eta"] = lambda ts: fmt_eta(ts, ctx["now"])
     return templates.TemplateResponse(request, name, ctx, status_code=status_code)
 
@@ -754,6 +756,15 @@ def _int(form, key: str, lo: int, hi: int, default: int) -> int:
         return default
 
 
+# Agent settings: (key, lowest, highest) accepted from the Settings form.
+AGENT_LIMITS = (
+    ("agent_poll_min", 5, 3600),
+    ("agent_poll_max", 5, 3600),
+    ("agent_stale_polls", 2, 100),
+    ("agent_expiry_days", 1, 365),
+)
+
+
 def save_settings_from_form(request: Request, form, include_schedule: bool = False) -> str | None:
     tactics = [t for t in form.getlist("tactics") if t in PHASES]
     channels = [c for c in form.getlist("channels") if c in CHANNELS]
@@ -792,5 +803,12 @@ def save_settings_from_form(request: Request, form, include_schedule: bool = Fal
         )
         if values["syslog_enabled"] and not values["syslog_host"]:
             return "Syslog forwarding needs a destination host."
+        current = state(request).db.get_settings()
+        for key, lo, hi in AGENT_LIMITS:
+            if key in form:  # a form without the Agents section leaves them alone
+                values[key] = _int(form, key, lo, hi, current[key])
+        poll_min = values.get("agent_poll_min", current["agent_poll_min"])
+        if values.get("agent_poll_max", current["agent_poll_max"]) < poll_min:
+            return "The agent poll maximum must be at least the minimum."
     state(request).db.update_settings(**values)
     return None

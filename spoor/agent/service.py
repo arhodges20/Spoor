@@ -4,7 +4,8 @@ Agentless steps are *pushed* by the scheduler's worker pool. Agent steps (channe
 *pulled*: the scheduler leaves them alone, and an agent's poll claims the next due one. The rules
 are the same as for pushed steps:
 
-* while paused only cleanup is handed out (rule 6: cleanup runs even while paused);
+* while paused only cleanup is handed out (rule 6: cleanup runs even while paused), plus
+  manual campaigns started during this pause, exactly as for pushed steps;
 * one step at a time per target;
 * the scope guard is re-checked right before a step is handed out (rule 2);
 * the command is verified against its technique template before it leaves the server
@@ -459,7 +460,11 @@ def next_task(
     uninstalling = agent.status == "uninstalling"
     due = [
         s
-        for s in db.due_steps(now, cleanup_only=settings["paused"] or uninstalling)
+        for s in db.due_steps(
+            now,
+            cleanup_only=settings["paused"] or uninstalling,
+            pause_seq=settings["pause_seq"] if settings["paused"] and not uninstalling else None,
+        )
         if s["target_id"] == target.id and s["channel"] == AGENT_CHANNEL
     ]
     # Rule 2 for the machine the agent actually runs on: its last reported address must still

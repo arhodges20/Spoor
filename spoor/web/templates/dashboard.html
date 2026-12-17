@@ -17,7 +17,7 @@
     {% endif %}
   </form>
   {% else %}
-  <form method="post" action="/pause"><button type="submit" class="btn btn-secondary">{{ ui.spinner() }}<span class="btn-icon-default">{{ ui.icon("pause") }}</span> Pause</button></form>
+  <form method="post" action="/pause"><button type="submit" class="btn btn-secondary" title="Stops new automatic campaigns and holds the attack steps of running ones. Cleanup keeps running.">{{ ui.spinner() }}<span class="btn-icon-default">{{ ui.icon("pause") }}</span> Pause</button></form>
   {% endif %}
 {% endblock %}
 {% block content %}

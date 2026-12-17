@@ -61,7 +61,10 @@ CREATE TABLE IF NOT EXISTS campaigns (
     forwarded_at  REAL,
     settings_json TEXT NOT NULL,
     mode          TEXT NOT NULL DEFAULT 'agentless',    -- the target's mode when generated
-    notes_json    TEXT                                  -- generator notes (e.g. sink fallback)
+    notes_json    TEXT,                                 -- generator notes (e.g. sink fallback)
+    -- A manual campaign started while paused gets the pause it was started under
+    -- (settings.pause_seq); its steps run until the next pause. NULL otherwise.
+    paused_run    INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS steps (
@@ -165,6 +168,7 @@ ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("agents", "latency_ms", "INTEGER"),
     ("agents", "skew_s", "REAL"),
     ("agents", "ip_problem", "TEXT"),
+    ("campaigns", "paused_run", "INTEGER"),
 )
 
 ENROLL_TOKEN_TTL_S = 3600
@@ -172,6 +176,10 @@ ENROLL_TOKEN_TTL_S = 3600
 # Fresh installs start PAUSED with system changes OFF (safety rule 5).
 DEFAULT_SETTINGS: dict[str, Any] = {
     "paused": True,
+    # Counts the switches into "paused". While paused, attack steps run only for manual
+    # campaigns started under the current pause ("Run campaign now works while paused");
+    # a campaign that was running when Pause was pressed is held. Cleanup always runs.
+    "pause_seq": 0,
     "allow_system_changes": False,
     # The Dashboard "Get started" card stays until setup is complete and the user dismisses it.
     "onboarding_dismissed": False,
@@ -345,6 +353,10 @@ class Database:
         if unknown:
             raise KeyError(f"unknown settings: {sorted(unknown)}")
         with self._lock:
+            if values.get("paused") is True:
+                current = self.get_settings()
+                if not current["paused"]:  # a new pause: holds whatever is running now
+                    values["pause_seq"] = int(current["pause_seq"]) + 1
             for key, value in values.items():
                 self._conn.execute(
                     "INSERT INTO settings(key, value) VALUES(?, ?) "
@@ -425,14 +437,20 @@ class Database:
 
     # ------------------------------------------------------------------ campaigns
     def create_campaign(
-        self, plan, target: Target, settings: dict, trigger: str, now: float
+        self,
+        plan,
+        target: Target,
+        settings: dict,
+        trigger: str,
+        now: float,
+        paused_run: int | None = None,
     ) -> int:
         """Store a generated Plan; each step's due time is now + its offset."""
         with self._lock:
             cid = self.execute(
                 "INSERT INTO campaigns(seed, profile, target_id, target_name, target_host, "
-                "trigger, status, created_at, settings_json, mode, notes_json) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                "trigger, status, created_at, settings_json, mode, notes_json, paused_run) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     plan.seed,
                     plan.profile,
@@ -445,6 +463,7 @@ class Database:
                     json.dumps(settings),
                     target.mode,
                     json.dumps(list(getattr(plan, "notes", []))),
+                    paused_run,
                 ),
             )
             for s in plan.steps:
@@ -522,11 +541,22 @@ class Database:
     def get_step(self, step_id: int) -> dict | None:
         return self.query_one("SELECT * FROM steps WHERE id=?", (step_id,))
 
-    def due_steps(self, now: float, cleanup_only: bool = False) -> list[dict]:
+    def due_steps(
+        self, now: float, cleanup_only: bool = False, pause_seq: int | None = None
+    ) -> list[dict]:
+        """Pending steps that are due. ``cleanup_only`` (paused, uninstalling) keeps cleanup
+        only, plus, with ``pause_seq``, the steps of manual campaigns started under that pause."""
         sql = "SELECT * FROM steps WHERE status='pending' AND due_at <= ?"
-        if cleanup_only:
+        params: list = [now]
+        if cleanup_only and pause_seq is not None:
+            sql += (
+                " AND (is_cleanup=1 OR campaign_id IN "
+                "(SELECT id FROM campaigns WHERE paused_run=?))"
+            )
+            params.append(pause_seq)
+        elif cleanup_only:
             sql += " AND is_cleanup=1"
-        return self.query(sql + " ORDER BY due_at, id", (now,))
+        return self.query(sql + " ORDER BY due_at, id", tuple(params))
 
     def busy_target_ids(self) -> set[int]:
         rows = self.query("SELECT DISTINCT target_id FROM steps WHERE status='dispatched'")

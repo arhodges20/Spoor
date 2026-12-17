@@ -57,8 +57,15 @@
     <details>
       <summary class="card-head" style="cursor: pointer"><h2>{{ ui.icon("search") }} Hunting pivots</h2><span class="hint">Where to start looking</span></summary>
       <ul class="card-body pivots">
+        {% if campaign.mode == 'agent' %}
+        <li>Process creations whose parent is <code>powershell.exe</code> running <code>%ProgramData%\Spoor\agent.ps1</code>
+          (the agent itself is known Spoor infrastructure: find what it <em>launched</em>)</li>
+        <li>Activity under the <code>spoor-agent</code> account (or SYSTEM), not a network logon: nothing logs in from outside</li>
+        <li>The agent's periodic HTTP polls to the Spoor host are setup, not campaign traffic</li>
+        {% else %}
         <li>Process creations whose parent is <code>wsmprovhost.exe</code>, <code>winrshost.exe</code> or <code>WmiPrvSE.exe</code></li>
         <li>Logons 4624 type 3 and 4672 from the Spoor host</li>
+        {% endif %}
         <li>Encoded PowerShell (4104, Sysmon 1), new scheduled tasks (4698), Run-key writes (Sysmon 13)</li>
         <li>HTTP to the Spoor host on <code>/sink/…</code>, DNS lookups for <code>*.invalid</code></li>
         <li>New files in <code>%TEMP%</code>, <code>Compress-Archive</code></li>

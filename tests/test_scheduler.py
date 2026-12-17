@@ -120,6 +120,39 @@ def test_paused_runs_cleanup_only(db, config, clock, lab):
     )
 
 
+def test_manual_campaign_runs_while_paused_until_the_next_pause(db, config, clock, lab):
+    """ "Run campaign now" works while paused (a fresh install starts paused), but Pause still
+    holds whatever is running when it is pressed."""
+    db.update_settings(allow_system_changes=True, tactics=["persistence"], noise=0)
+    assert db.get_settings()["paused"]  # fresh install
+    sched, fake = make_scheduler(db, config, clock)
+
+    def due_now(cid):
+        db.execute("UPDATE steps SET due_at=? WHERE campaign_id=?", (clock() - 1, cid))
+
+    def ran(cid):
+        return [s for s in db.campaign_steps(cid) if not s["is_cleanup"] and s["status"] == DONE]
+
+    manual = sched.create_campaign(seed=1)
+    due_now(manual)
+    sched.tick(wait=True)
+    assert ran(manual)  # started by hand while paused: it runs
+
+    auto = sched.create_campaign(seed=2, trigger="continuous")
+    due_now(auto)
+    sched.tick(wait=True)
+    assert not ran(auto)  # paused: nothing automatic
+
+    sched.start_continuous()
+    later = sched.create_campaign(seed=3)
+    sched.pause()  # a new pause holds campaigns that were running, manual ones included
+    due_now(later)
+    held = [s["status"] for s in db.campaign_steps(later) if not s["is_cleanup"]]
+    sched.tick(wait=True)
+    assert [s["status"] for s in db.campaign_steps(later) if not s["is_cleanup"]] == held
+    assert all(status == "pending" for status in held)
+
+
 def test_kill_switch(db, config, clock, lab):
     db.update_settings(
         paused=False,
@@ -187,7 +220,7 @@ def test_lost_cleanup_requeued(db, config, clock, lab):
 
 
 def test_unreachable_cleanup_retried(db, config, clock, lab):
-    db.update_settings(allow_system_changes=True, tactics=["persistence"], paused=True)
+    db.update_settings(allow_system_changes=True, tactics=["persistence"], paused=False)
     offline = {"down": True}
 
     def responder(target, shell, command):
@@ -197,6 +230,7 @@ def test_unreachable_cleanup_retried(db, config, clock, lab):
 
     sched, _ = make_scheduler(db, config, clock, FakeExecutor(responder=responder))
     cid = sched.create_campaign(seed=1)
+    sched.pause()  # attacks held; cleanup still runs (and is retried) while paused
     db.execute("UPDATE steps SET due_at=? WHERE campaign_id=? AND is_cleanup=1", (clock(), cid))
     sched.tick(wait=True)
     cleanup = next(s for s in db.campaign_steps(cid) if s["is_cleanup"])

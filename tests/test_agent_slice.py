@@ -262,3 +262,16 @@ def test_generator_gives_the_same_plan_in_both_modes():
     assert strip(agentless) == strip(agent)
     assert {s.channel for s in agent.steps} == {AGENT_CHANNEL}
     assert AGENT_CHANNEL not in {s.channel for s in agentless.steps}
+
+
+def test_manual_campaign_started_while_paused_reaches_the_agent(admin, lab_app, clock):
+    """Same pause rule as pushed steps: "Run campaign now" works while paused."""
+    db, sched = lab_app.state.db, lab_app.state.scheduler
+    db.update_settings(allow_system_changes=True, tactics=["persistence"], noise=0, linger_min=1)
+    assert db.get_settings()["paused"]
+    tid, agent = enrolled_agent(lab_app, admin, clock)
+    cid = sched.create_campaign(seed=1, target_id=tid)
+    clock.advance(3 * 3600)
+    agent.poll_until_idle()
+    steps = db.campaign_steps(cid)
+    assert any(not s["is_cleanup"] and s["status"] == "done" for s in steps)

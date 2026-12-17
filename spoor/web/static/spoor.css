@@ -921,3 +921,12 @@ details:not([open]) > summary.card-head { border-bottom: 0; }
    (hop diagrams and rule tables scroll inside it instead of widening the page). */
 .detail-row .pf-details { contain: inline-size; }
 .pf-rules { overflow-x: auto; }
+
+/* Mode choice: agent vs agentless, side by side */
+.mode-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3); margin-top: var(--s-2); }
+.mode-card { border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--s-3); background: var(--raised); font-size: var(--fs-sm); }
+.mode-card > strong { display: flex; align-items: center; gap: var(--s-2); margin-bottom: var(--s-1); }
+.mode-card > strong svg { width: 16px; height: 16px; color: var(--accent-text); }
+.mode-card ul { margin: 0; padding-left: 1.1em; color: var(--text-muted); display: grid; gap: 3px; }
+.mode-card b { color: var(--text); font-weight: 600; }
+@media (max-width: 640px) { .mode-compare { grid-template-columns: minmax(0, 1fr); } }

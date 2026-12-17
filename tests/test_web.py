@@ -1,11 +1,12 @@
 import json
+import re
 
 import pytest
 from fastapi.testclient import TestClient
 
 from spoor.executors.base import DONE, FakeExecutor, Result
 from spoor.main import create_app
-from spoor.preflight import POSTURE_SCRIPT
+from spoor.preflight import POSTURE_SCRIPT, SmbProbe
 from tests.conftest import AUTH
 
 POSTURE = {
@@ -19,19 +20,30 @@ POSTURE = {
 }
 
 
-def responder(target, shell, command):
-    if command == POSTURE_SCRIPT:
-        return Result(DONE, exit_code=0, output=json.dumps(POSTURE))
-    return Result(DONE, exit_code=0, output="lab\\spoor-svc")
+def lab_responder(db):
+    """A healthy target: whoami works, posture is good, and its reverse-path request reaches
+    the sink (recorded the way the /sink/preflight route records it)."""
+
+    def responder(target, shell, command):
+        if command == POSTURE_SCRIPT:
+            return Result(DONE, exit_code=0, output=json.dumps(POSTURE))
+        reverse = re.search(r"/sink/preflight/([0-9a-f]{16})", command)
+        if reverse:
+            db.record_hit(kind="preflight", token=reverse.group(1), remote_addr=target.address,
+                          user_agent="WindowsPowerShell", size=0, now=0)  # fmt: skip
+            return Result(DONE, exit_code=0, output='{"result":"ok","detail":"HTTP 204"}')
+        return Result(DONE, exit_code=0, output="lab\\spoor-svc")
+
+    return responder
 
 
 @pytest.fixture
 def fresh(config, db, clock):
-    fake = FakeExecutor(responder=responder)
+    fake = FakeExecutor(responder=lab_responder(db))
     app = create_app(config, executors={"winrm": fake, "wmi": fake}, clock=clock, db=db)
     app.state.preflight_overrides = {
-        "port_check": lambda addr, port: True,
-        "share_check": lambda addr, creds: (True, "ADMIN$ readable"),
+        "port_probe": lambda addr, port: "connected",
+        "smb_probe": lambda addr, creds: SmbProbe(True, True),
     }
     with TestClient(app) as c:
         sign_in(c)
@@ -184,8 +196,10 @@ def test_preflight_failure_and_fix_script(fresh):
     c, app = fresh
     app.state.db.update_settings(scope_cidrs=["192.168.56.0/24"])
     app.state.preflight_overrides = {
-        "port_check": lambda addr, port: port != 5985,
-        "share_check": lambda addr, creds: (False, "STATUS_ACCESS_DENIED"),
+        "port_probe": lambda addr, port: "timeout" if port == 5985 else "connected",
+        "smb_probe": lambda addr, creds: SmbProbe(
+            True, False, "SessionError: STATUS_ACCESS_DENIED"
+        ),
     }
     c.post(
         "/targets",

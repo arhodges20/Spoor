@@ -410,6 +410,53 @@ and flags an agent **stale after 3 missed polls** (≈ 1 min at the slow end of 
 the same hop diagram + verdict + fix snippets in the terminal. It shares the preflight v2 engine;
 with no `--user` it runs the "network test only" subset.
 
+### 5.6 As built (phase 8)
+
+- **Modules.** `spoor/hops.py` is the network layer: the TCP outcome classifier, blame logic,
+  the `Check` / `Path` / `Verdict` / `Fix` / `Report` model, Spoor-side self-checks and the
+  fix-snippet builders. `spoor/preflight.py` runs the agentless checks on top of it, and
+  `agent.service.agent_report` builds the agent-mode report. The report is stored as
+  `targets.preflight_json` with `"v": 2`. v1 lists still read through `Target.preflight`.
+- **One verdict, nothing hidden.** The verdict is the first *blocking* problem in hop order, or
+  else the first warning. Every other problem is listed under it as "Also: …". A blocked reverse
+  path is a warning, not a failure: campaigns still run with the sink fallback (section 4).
+- **The login (3).** WinRM answers 401 for a wrong password and for a non-admin alike, so the SMB
+  login on 445 breaks the tie:
+  - `STATUS_LOGON_FAILURE` means a wrong password.
+  - Other statuses mean an account problem (disabled, locked, blank password, …), named as such.
+  - Login accepted but `ADMIN$` denied means the account isn't an administrator. For a *local*
+    account it can also be UAC remote restrictions (LocalAccountTokenFilterPolicy). Spoor can't
+    tell those two apart from outside without admin rights, and the panel says so. The account fix
+    covers both.
+  - With 445 closed, the WinRM 401 is reported as ambiguous, with a hint to open 445.
+- **Reverse path (5).** A fixed, read-only PowerShell probe runs on the first working channel:
+  WinRM, or WMI with an encoded command. It fetches `<sink>/preflight/<16 hex>` through the
+  default proxy settings and prints `ok | http | timeout | refused | unreachable | dns | error`.
+  The sink records the hit (kind `preflight`), and the target counts as reachable only if the
+  hit arrived. So a proxy answering in Spoor's place is caught. The result sets
+  `targets.sink_reachable`.
+- **Agent mode.** At each check-in the agent runs `Test-SpoorSinkPath`, the same probe with the
+  same outcome words, and sends `{token, result}`. The server checks the token against the sink's
+  hits. The agent's own traffic bypasses the proxy, so when polls work but the probe doesn't, the
+  verdict names the target's proxy rather than a firewall. A stale agent's verdict points at the
+  VM, the task, or the target → Spoor path, with the Spoor-host and network fixes. "Re-check"
+  recomputes the report from the agent's last check-in.
+- **Network test only** runs name resolution, scope and the three TCP probes: nothing that needs
+  a login. The reverse path needs code running on the target, so it is marked "needs a login".
+  A clean network test keeps an earlier full pass/warn rather than resetting the target to
+  "not checked".
+- **Fix snippets** are generated per place:
+  - **Target firewall:** PowerShell rules for exactly the ports that failed at the target,
+    allowed from Spoor's IP, plus `Enable-PSRemoting` / `LanmanServer` when a port was refused.
+  - **Spoor host:** `New-NetFirewallRule`, an `iptables` rule in the `DOCKER-USER` chain
+    (Docker-published ports bypass INPUT/ufw), and `ufw` for non-Docker installs.
+  - **Network:** a rule table, with the WMI dynamic RPC range when WMI is enabled, plus the VLAN
+    note.
+  - **Account:** `Add-LocalGroupMember` by SID, plus LocalAccountTokenFilterPolicy for local
+    accounts.
+
+  The downloadable fix script still bundles the target-side sections only.
+
 ---
 
 ## Data model

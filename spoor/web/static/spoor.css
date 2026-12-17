@@ -879,3 +879,45 @@ details:not([open]) > summary.card-head { border-bottom: 0; }
 /* A generator note on a timeline step (e.g. a sink fallback swap). */
 .tl-note { display: flex; gap: var(--s-1); align-items: center; margin-top: var(--s-1); color: var(--text-muted); font-size: var(--fs-xs); }
 .tl-note .i { width: 14px; height: 14px; flex: none; }
+
+/* Preflight v2: verdict, hop diagram, fixes */
+.pf-verdict { margin-bottom: var(--s-3); }
+.hops { display: grid; gap: var(--s-2); margin: 0 0 var(--s-3); padding: var(--s-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--raised); overflow-x: auto; }
+.hop-row { display: grid; grid-template-columns: minmax(120px, 210px) minmax(0, 1fr); gap: var(--s-3); align-items: center; }
+.hop-label { color: var(--text-muted); font-size: var(--fs-sm); }
+.hop-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: var(--fs-sm); }
+.hop-node { padding: 1px 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); white-space: nowrap; }
+.hop-end-fail { border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+.hop-end-warn { border-color: color-mix(in srgb, var(--warning) 55%, transparent); }
+.hop-link { display: inline-flex; align-items: center; gap: 4px; color: var(--text-faint); font-size: var(--fs-xs); white-space: nowrap; }
+.hop-link::before { content: ""; width: 22px; border-top: 2px solid currentColor; }
+.hop-link::after { content: "▶"; font-size: 9px; }
+.hop-link.hop-pass { color: var(--success-fg); }
+.hop-link.hop-pass::before { content: "✓"; width: auto; border: 0; padding-right: 2px; }
+.hop-link.hop-fail { color: var(--danger-fg); font-weight: 600; }
+.hop-link.hop-fail::before { content: "✗"; width: auto; border: 0; padding-right: 2px; }
+.hop-link.hop-warn { color: var(--warning-fg); }
+.hop-link.hop-warn::before { content: "⚠"; width: auto; border: 0; padding-right: 2px; }
+.hop-link.hop-unknown::before { content: "?"; width: auto; border: 0; padding-right: 2px; }
+.hop-text { padding-right: 2px; }
+.pf-fixes { margin-top: var(--s-4); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4); }
+.pf-fixes > h3 { font-size: var(--fs-base); margin: 0; }
+.pf-fix h4 { margin: 0 0 var(--s-1); font-size: var(--fs-sm); }
+.pf-fix .hint { margin: 0 0 var(--s-2); }
+.pf-snippet { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin-bottom: var(--s-2); }
+.pf-rules { border: 1px solid var(--border); border-radius: var(--r-md); margin-bottom: var(--s-2); }
+.pf-rules .table { font-size: var(--fs-sm); }
+.pf-spoor { margin-top: var(--s-3); }
+.pf-spoor > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: var(--s-2); color: var(--text-muted); font-size: var(--fs-sm); padding: var(--s-2) 0; }
+.pf-spoor > summary::-webkit-details-marker { display: none; }
+.pf-spoor > summary svg { width: 14px; height: 14px; transition: transform .15s var(--ease); }
+.pf-spoor[open] > summary svg { transform: rotate(90deg); }
+@media (max-width: 640px) { .hop-row { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
+.pf-rules .table th, .pf-rules .table td { padding: 6px 12px; white-space: nowrap; }
+.pf-rules .table td:last-child { white-space: normal; }
+.pf-also { margin: var(--s-2) 0 0; padding-left: 1.1em; }
+.pf-also li { margin-top: 2px; }
+/* The preflight panel sits in a table cell: size it to the table, not to its widest content
+   (hop diagrams and rule tables scroll inside it instead of widening the page). */
+.detail-row .pf-details { contain: inline-size; }
+.pf-rules { overflow-x: auto; }

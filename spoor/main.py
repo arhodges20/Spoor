@@ -23,8 +23,9 @@ from .config import Config, ConfigError, load_config
 from .crypto import Vault, load_or_create_key
 from .db import Database
 from .executors import Executor, default_executors
+from .hops import SpoorSide
 from .library import get_library
-from .netinfo import nat_source_addresses
+from .netinfo import container_addresses, docker_desktop_addresses, nat_source_addresses
 from .scheduler import Scheduler
 from .scope import Resolver
 from .sink import RateLimiter
@@ -93,6 +94,13 @@ def create_app(
     app.state.agent_allowlist = build_allowlist(library)
     app.state.replay_guard = ReplayGuard(started_at=clock())
     app.state.agent_nat_addresses = nat_source_addresses()
+    # Spoor's own network position, for preflight's Spoor-side checks and fix snippets.
+    app.state.spoor_side = SpoorSide(
+        advertise_host=config.advertise_host,
+        port=config.port,
+        container_ips=container_addresses(),
+        docker_desktop=docker_desktop_addresses(),
+    )
     # Install-script fetches and enrollments, per source IP (slows token guessing).
     app.state.enroll_limiter = RateLimiter(limit=20, window=60.0)
     # Failed agent signatures, per source IP: bounds log noise from a misconfigured agent.

@@ -203,6 +203,7 @@ async def enroll(request: Request) -> Response:
             nat_addresses=state.agent_nat_addresses,
             resolver=state.resolver,
             now=now,
+            spoor=state.spoor_side,
         )
     except service.EnrollRefused as exc:
         # Signed with the token so the installer can trust (and show) the reason.
@@ -262,6 +263,7 @@ async def checkin(request: Request) -> Response:
         request_ts=signed.timestamp,
         resolver=state.resolver,
         now=signed.now,
+        spoor=state.spoor_side,
     )
     return signed_json(signed.key, signed.nonce, payload, signed.now)
 

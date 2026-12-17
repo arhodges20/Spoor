@@ -13,6 +13,19 @@
     {% for c in settings.scope_cidrs %}<code>{{ c }}</code>{% if not loop.last %}, {% endif %}{% else %}<em>not set</em>{% endfor %}.
     <a href="/settings#safety">Change scope</a></p>
 
+  {% for c in spoor_checks|default([]) if c.status in ('fail', 'warn') %}
+  <div class="callout {{ 'danger' if c.status == 'fail' else 'warning' }}" role="status">
+    {{ ui.icon("alert") }}
+    <div><strong>Spoor side: {{ c.name }}</strong>{{ c.detail }}{% if c.fix %} {{ c.fix }}{% endif %}</div>
+  </div>
+  {% endfor %}
+  {% for c in spoor_checks|default([]) if c.id == 'docker_desktop' %}
+  <div class="callout info">
+    {{ ui.icon("info") }}
+    <div><strong>Docker Desktop</strong>{{ c.detail }} Each target's preflight shows a ready-made firewall rule if the path back to Spoor is blocked.</div>
+  </div>
+  {% endfor %}
+
   <section class="card">
   {% if targets %}
     <div class="table-wrap">
@@ -39,9 +52,10 @@
               {% else %}<a class="small" href="/targets/{{ t.id }}/agent">not installed</a>{% endif %}
             {% else %}
             {% if not t.preflight %}<span class="faint">—</span>{% endif %}
-            {% if 'winrm_auth' in ok_checks %}<span class="tag">WinRM</span>{% endif %}
+            {% set winrm_ok = 'winrm_exec' in ok_checks or 'winrm_auth' in ok_checks %}
+            {% if winrm_ok %}<span class="tag">WinRM</span>{% endif %}
             {% if 'wmi_exec' in ok_checks %}<span class="tag">WMI</span>{% endif %}
-            {% if t.preflight and 'winrm_auth' not in ok_checks and 'wmi_exec' not in ok_checks %}<span class="faint small">none working</span>{% endif %}
+            {% if t.preflight and not winrm_ok and 'wmi_exec' not in ok_checks %}<span class="faint small">none working</span>{% endif %}
             {% endif %}
           </td>
           <td><span id="pf-badge-{{ t.id }}">{{ ui.badge(t.preflight_status) }}</span></td>

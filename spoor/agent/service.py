@@ -18,13 +18,30 @@ import base64
 import ipaddress
 import json
 import logging
+import re
 import secrets
 from dataclasses import dataclass
 
 from ..db import Agent, Database, Target
 from ..executors.base import DEFAULT_TIMEOUT, FAILED, OUTPUT_LIMIT, classify, truncate
+from ..hops import (
+    AT_NETWORK,
+    AT_TARGET,
+    UNKNOWN,
+    Check,
+    Link,
+    Path,
+    Report,
+    SpoorSide,
+    Verdict,
+    network_fix,
+    reverse_path,
+    reverse_verdict,
+    spoor_checks,
+    spoor_host_fix,
+)
 from ..modes import AGENT_CHANNEL, RUN_AS_SYSTEM
-from ..preflight import CLOCK_SKEW_WARN_S, FAIL, INFO, PASS, WARN, _posture_checks
+from ..preflight import CLOCK_SKEW_WARN_S, FAIL, INFO, PASS, REVERSE_RESULTS, WARN, _posture_checks
 from ..scope import Resolver, check_host, is_private, system_resolver
 from .templates import check_command
 
@@ -110,6 +127,7 @@ def enroll(
     nat_addresses: frozenset[str],
     resolver: Resolver | None,
     now: float,
+    spoor: SpoorSide | None = None,
 ) -> Enrollment:
     """Use up the token and, if every check passes, create the agent and its secret.
 
@@ -120,14 +138,14 @@ def enroll(
     if row is None:
         raise EnrollRefused("enrollment token is invalid, already used, or expired", 403)
     try:
-        return _enroll(db, row, body, source_ip, nat_addresses, resolver, now)
+        return _enroll(db, row, body, source_ip, nat_addresses, resolver, now, spoor)
     except EnrollRefused as exc:
         db.refuse_enrollment(token, exc.reason)
         log.warning("agent enrollment for target %s refused: %s", row["target_id"], exc.reason)
         raise
 
 
-def _enroll(db, row, body, source_ip, nat_addresses, resolver, now) -> Enrollment:
+def _enroll(db, row, body, source_ip, nat_addresses, resolver, now, spoor) -> Enrollment:
     target = db.get_target(row["target_id"])
     if target is None or not target.is_agent:
         raise EnrollRefused("this token's target no longer exists or is not in agent mode")
@@ -171,76 +189,149 @@ def _enroll(db, row, body, source_ip, nat_addresses, resolver, now) -> Enrollmen
         elevated=bool(body.get("elevated")),
         now=now,
     )
-    status, checks = agent_checks(agent, db.get_settings(), now)
-    db.set_preflight(target.id, status, checks, now)
+    save_agent_report(db, target.id, agent, now, spoor)
     log.info("agent enrolled for target %s (%s, source %s)", target.id, agent.hostname, verdict)
     return Enrollment(agent=agent, secret=secret)
 
 
-def _row(cid: str, name: str, status: str, detail: str, fix: str = "") -> dict:
-    icon = {PASS: "✓", WARN: "⚠", FAIL: "✗", INFO: "ℹ"}[status]
-    return {"id": cid, "name": name, "status": status, "detail": detail, "fix": fix, "icon": icon}
+def agent_report(
+    agent: Agent, settings: dict, now: float, spoor: SpoorSide | None = None
+) -> Report:
+    """Preflight for an agent-mode target, from what its agent last reported.
 
-
-def agent_checks(agent: Agent, settings: dict, now: float) -> tuple[str, list[dict]]:
-    """Preflight rows for an agent-mode target, from what its agent last reported.
-
-    Agent mode has no network hops to diagnose from Spoor's side: if the agent checks in, the
-    path works. What's left is how healthy the agent is and whether the telemetry is worth
-    hunting (the same posture checks as agentless preflight).
+    Nothing is probed from Spoor's side: the agent opens every connection, so the path that
+    matters is target -> Spoor. If the agent keeps checking in, that path works; when it goes
+    quiet (stale after several missed polls), the verdict points at the VM, the agent's task, or
+    the target -> Spoor path, with the Spoor-host and network fixes. The agent also fetches the
+    sink the way techniques do (through the system proxy settings) at each check-in, which feeds
+    the reverse-path row and the sink fallback.
     """
     stale = agent.is_stale(now, settings["agent_poll_max"], settings["agent_stale_polls"])
     seen = agent.last_seen or agent.enrolled_at
-    reach = f"last check-in {max(0, int(now - seen))} s ago"
+    ago = max(0, int(now - seen))
+    reach = f"last check-in {ago} s ago"
     if agent.latency_ms is not None:
         reach += f", round trip {agent.latency_ms} ms"
     checks = [
-        _row("agent_reach", "Agent reaches Spoor", WARN if stale else PASS,
-             reach + (" (stale: missed several polls)" if stale else ""),
-             "Is the VM on? Can it reach Spoor on its port? See the agent log in "
-             "%ProgramData%\\Spoor\\logs." if stale else ""),
-        _row("agent_source", "Source address", PASS if agent.source_verified else INFO,
-             f"verified ({agent.ip})" if agent.source_verified
-             else f"source IP not verifiable (NAT via {agent.source_ip})"),
+        Check("agent_reach", "Agent reaches Spoor", WARN if stale else PASS,
+              reach + (" (stale: missed several polls)" if stale else ""),
+              "Is the VM on? Can it reach Spoor on its port? See the agent log in "
+              "%ProgramData%\\Spoor\\logs." if stale else "", AT_NETWORK if stale else ""),
+        Check("agent_source", "Source address", PASS if agent.source_verified else INFO,
+              f"verified ({agent.ip})" if agent.source_verified
+              else f"source IP not verifiable (NAT via {agent.source_ip})"),
     ]  # fmt: skip
+    verdicts: list[Verdict] = []
     if agent.ip_problem:
         checks.append(
-            _row("agent_ip", "Agent address", FAIL, agent.ip_problem,
-                 "Steps are held until this is fixed: edit the target's host, or reinstall.")
+            Check("agent_ip", "Agent address", FAIL, agent.ip_problem,
+                  "Steps are held until this is fixed: edit the target's host, or reinstall.",
+                  AT_TARGET)
         )  # fmt: skip
+        verdicts.append(Verdict(FAIL, AT_TARGET, f"Steps are held: {agent.ip_problem}."))
     checks.append(
-        _row("agent_elevated", "Elevated", PASS if agent.elevated else WARN,
-             f"runs as {agent.run_as}" if agent.elevated else "not elevated",
-             "" if agent.elevated else "Reinstall from an elevated PowerShell.")
+        Check("agent_elevated", "Elevated", PASS if agent.elevated else WARN,
+              f"runs as {agent.run_as}" if agent.elevated else "not elevated",
+              "" if agent.elevated else "Reinstall from an elevated PowerShell.")
     )  # fmt: skip
+    if not agent.elevated:
+        verdicts.append(
+            Verdict(WARN, AT_TARGET, "The agent isn't elevated, so techniques that need admin "
+                    "rights will fail. Reinstall it from an elevated PowerShell.")
+        )  # fmt: skip
     if agent.skew_s is not None:
         skew = agent.skew_s
         status = PASS if abs(skew) <= CLOCK_SKEW_WARN_S else WARN if abs(skew) <= 300 else FAIL
         checks.append(
-            _row("clock", "Clock skew", status, f"{-skew:+.0f}s vs Spoor",
-                 "" if status == PASS else "Run w32tm /resync on the target. Beyond 5 minutes "
-                 "Spoor refuses the agent's requests.")
+            Check("clock", "Clock skew", status, f"{-skew:+.0f}s vs Spoor",
+                  "" if status == PASS else "Run w32tm /resync on the target. Beyond 5 minutes "
+                  "Spoor refuses the agent's requests.")
         )  # fmt: skip
-    posture = agent.posture
+
+    report = Report(mode="agent", status=UNKNOWN, checks=checks, verdict=Verdict(PASS, "", ""))
+    host = agent.hostname or "target"
+    label = f"{host} ({agent.ip})" if agent.ip else host
+    if spoor is not None:
+        report.spoor = spoor_checks(spoor, targets_exist=True)
+        nodes = [label, "network", f"Spoor ({spoor.endpoint})"]
+        if stale:
+            links = [Link(FAIL, f"no check-in for {ago} s"), Link(UNKNOWN)]
+        else:
+            links = [Link(PASS), Link(PASS, f"polled {ago} s ago")]
+        report.paths.append(Path("Agent polls (outbound only)", nodes, links))
+        if stale:
+            verdicts.insert(
+                0,
+                Verdict(
+                    WARN,
+                    AT_NETWORK,
+                    f"The agent hasn't checked in for {ago} s. The VM may be off or asleep, the "
+                    "SpoorAgent scheduled task stopped, or something now blocks "
+                    f"{host} → Spoor on TCP {spoor.port}. The agent's log is in "
+                    "%ProgramData%\\Spoor\\logs on the target.",
+                ),
+            )
+            report.fixes += [
+                spoor_host_fix(spoor, agent.ip),
+                network_fix(spoor, agent.ip or host, reverse=True),
+            ]
+
+    sink = agent.posture.get("sink") if agent.posture else None
+    if isinstance(sink, dict) and spoor is not None:
+        hit, result = bool(sink.get("hit")), str(sink.get("result", ""))
+        report.sink_reachable = hit
+        report.paths.append(reverse_path(label, spoor, result, hit))
+        if hit:
+            checks.append(Check("reverse", "Sink, as techniques reach it", PASS, "reachable"))
+        else:
+            if stale:
+                verdict = reverse_verdict(spoor, result, hit, str(sink.get("detail", "")))
+            else:  # the agent's own polls get through, so the difference is the proxy
+                verdict = Verdict(
+                    WARN,
+                    AT_TARGET,
+                    "The agent reaches Spoor directly, but requests made the way techniques make "
+                    f"them (with the system proxy settings) don't ({result}). A proxy is "
+                    f"configured on the target: add {spoor.advertise_host} to its bypass list. "
+                    "Campaigns still run: sink techniques switch to offline variants.",
+                )
+            checks.append(
+                Check("reverse", "Sink, as techniques reach it", WARN,
+                      f"{result}: {str(sink.get('detail', ''))[:200]}", "", verdict.where)
+            )  # fmt: skip
+            verdicts.append(verdict)
+
+    posture = {k: v for k, v in agent.posture.items() if k != "sink"}
     if posture:
-        checks += _posture_rows(posture, now)
-        checks.append(_row("agent_ps", "PowerShell", INFO, str(posture.get("ps_version") or "?")))
+        checks += [c for c in _posture_checks(posture, now) if c.id != "clock"]  # skew: above
+        checks.append(Check("agent_ps", "PowerShell", INFO, str(posture.get("ps_version") or "?")))
     else:
-        checks.append(_row("posture", "Logging posture", INFO, "reported at the first check-in"))
-    if any(c["status"] == FAIL for c in checks):
-        overall = FAIL
-    elif any(c["status"] == WARN for c in checks):
-        overall = WARN
+        checks.append(Check("posture", "Logging posture", INFO, "reported at the first check-in"))
+
+    if any(c.status == FAIL for c in checks):
+        report.status = FAIL
+    elif any(c.status == WARN for c in checks):
+        report.status = WARN
     else:
-        overall = PASS
-    return overall, checks
+        report.status = PASS
+    if not verdicts and report.status == WARN:
+        verdicts.append(
+            Verdict(WARN, AT_TARGET, "The agent is healthy, but some logging is off: see the "
+                    "rows marked ⚠.")
+        )  # fmt: skip
+    report.conclude(verdicts, f"The agent is healthy: last check-in {ago} s ago.")
+    return report
 
 
-def _posture_rows(posture: dict, now: float) -> list[dict]:
-    from dataclasses import asdict
-
-    rows = [c for c in _posture_checks(posture, now) if c.id != "clock"]  # measured server-side
-    return [asdict(c) | {"icon": c.icon} for c in rows]
+def save_agent_report(
+    db: Database, target_id: int, agent: Agent, now: float, spoor: SpoorSide | None
+) -> Report:
+    """Recompute the agent target's preflight from its agent's last report, and store it."""
+    report = agent_report(agent, db.get_settings(), now, spoor)
+    db.set_preflight(target_id, report.status, report.to_dict(), now)
+    if report.sink_reachable is not None:
+        db.set_sink_reachable(target_id, report.sink_reachable)
+    return report
 
 
 def address_problem(db: Database, target: Target, ip: str, resolver: Resolver | None) -> str | None:
@@ -283,8 +374,9 @@ def checkin(
     request_ts: int,
     resolver: Resolver | None,
     now: float,
+    spoor: SpoorSide | None = None,
 ) -> dict:
-    """Record the agent's posture report and refresh the target's preflight rows."""
+    """Record the agent's posture report and refresh the target's preflight report."""
     target = db.get_target(agent.target_id)
     if target is None:
         return {"ok": False}
@@ -301,15 +393,14 @@ def checkin(
         ip=str(ip_value) if ip_value else (agent.ip or ""),
         os=_text(body, "os") or (agent.os or ""),
         elevated=bool(body.get("elevated")),
-        posture=_posture(body.get("posture")),
+        posture=_posture(body.get("posture")) | _sink_probe(db, body.get("sink_probe")),
         latency_ms=latency,
         skew_s=round(now - request_ts, 1),
         ip_problem=problem,
         now=now,
     )
     settings = db.get_settings()
-    status, checks = agent_checks(db.agent_by_uid(agent.agent_uid), settings, now)
-    db.set_preflight(target.id, status, checks, now)
+    save_agent_report(db, target.id, db.agent_by_uid(agent.agent_uid), now, spoor)
     return {
         "ok": True,
         "checkin_s": CHECKIN_EVERY_S,
@@ -319,6 +410,23 @@ def checkin(
             "expiry_days": settings["agent_expiry_days"],
         },
     }
+
+
+def _sink_probe(db: Database, raw) -> dict:
+    """The agent's sink test, checked against what the sink actually saw.
+
+    The agent fetches ``<sink>/preflight/<token>`` just before checking in and reports how that
+    went. Only a hit the sink recorded counts as reachable: a proxy answering in Spoor's place
+    returns "ok" to the agent but never reaches the sink.
+    """
+    if not isinstance(raw, dict):
+        return {}
+    token = str(raw.get("token", ""))
+    result = str(raw.get("result", ""))
+    if not re.fullmatch(r"[0-9a-f]{16}", token) or result not in REVERSE_RESULTS:
+        return {}
+    hit = db.preflight_hit(token)
+    return {"sink": {"result": result, "hit": hit, "detail": str(raw.get("detail", ""))[:200]}}
 
 
 # ---------------------------------------------------------------------- poll

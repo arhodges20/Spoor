@@ -142,7 +142,7 @@ CREATE TABLE IF NOT EXISTS enrollment_tokens (
 CREATE TABLE IF NOT EXISTS sink_hits (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     ts          REAL NOT NULL,
-    kind        TEXT NOT NULL,                          -- beacon | stage | up | benign
+    kind        TEXT NOT NULL,                  -- beacon | stage | up | benign | preflight
     token       TEXT,
     campaign_id INTEGER,
     step_id     INTEGER,
@@ -233,7 +233,15 @@ class Target:
 
     @property
     def preflight(self) -> list[dict]:
-        return json.loads(self.preflight_json) if self.preflight_json else []
+        """The preflight rows (v1 stored a bare list; v2 stores a report with a "checks" key)."""
+        data = json.loads(self.preflight_json) if self.preflight_json else []
+        return data.get("checks", []) if isinstance(data, dict) else data
+
+    @property
+    def preflight_report(self) -> dict | None:
+        """The full preflight v2 report (verdict, hop diagram, fixes), or None before v2."""
+        data = json.loads(self.preflight_json) if self.preflight_json else None
+        return data if isinstance(data, dict) else None
 
 
 @dataclass
@@ -402,7 +410,10 @@ class Database:
             domain=target.domain,
         )
 
-    def set_preflight(self, target_id: int, status: str, results: list[dict], now: float) -> None:
+    def set_preflight(
+        self, target_id: int, status: str, results: list[dict] | dict, now: float
+    ) -> None:
+        """Store a preflight result: a list of rows, or a v2 report (``Report.to_dict()``)."""
         self.execute(
             "UPDATE targets SET preflight_status=?, preflight_json=?, preflight_at=? WHERE id=?",
             (status, json.dumps(results), now, target_id),
@@ -621,6 +632,13 @@ class Database:
                 size,
             ),
         )
+
+    def preflight_hit(self, token: str) -> bool:
+        """Did the sink see the reverse-path request carrying this preflight token?"""
+        row = self.query_one(
+            "SELECT 1 AS x FROM sink_hits WHERE kind='preflight' AND token=? LIMIT 1", (token,)
+        )
+        return row is not None
 
     def campaign_hits(self, campaign_id: int) -> list[dict]:
         return self.query("SELECT * FROM sink_hits WHERE campaign_id=? ORDER BY ts", (campaign_id,))

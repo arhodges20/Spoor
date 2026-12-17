@@ -214,6 +214,7 @@ Describe 'Polling and lifecycle' {
     It 'obeys the same controls on check-in' {
         Mock Get-SpoorLocalIp { '192.168.56.11' }
         Mock Get-SpoorPosture { @{} }
+        Mock Test-SpoorSinkPath { @{ token = '0123456789abcdef'; result = 'ok'; detail = '' } }
         Mock Get-SpoorOsName { 'Windows 11 Pro 10.0.22631' }
         Mock Test-SpoorElevated { $true }
         $script:SpoorConfig = [pscustomobject]@{ url = 'http://192.168.56.2:8000' }
@@ -225,6 +226,7 @@ Describe 'Polling and lifecycle' {
     It 'applies the poll settings Spoor returns at check-in' {
         Mock Get-SpoorLocalIp { '192.168.56.11' }
         Mock Get-SpoorPosture { @{} }
+        Mock Test-SpoorSinkPath { @{ token = '0123456789abcdef'; result = 'ok'; detail = '' } }
         Mock Get-SpoorOsName { 'Windows 11 Pro 10.0.22631' }
         Mock Test-SpoorElevated { $true }
         $script:SpoorCheckinEvery = 600
@@ -274,6 +276,50 @@ Describe 'Polling and lifecycle' {
         Mock Get-SpoorLastContact { (Get-SpoorNow) - 6 * 86400 }
         Start-SpoorAgent -Once | Should -Match 'poll: idle'
         Should -Invoke Invoke-SpoorSelfUninstall -Times 0 -Exactly
+    }
+}
+
+Describe 'Sink path test (reverse path, as techniques reach it)' {
+    It 'classifies <name> as <want>' -ForEach @(
+        @{ name = 'a refused connect'; want = 'refused'
+           make = { [System.Net.WebException]::new('x', [System.Net.Sockets.SocketException]::new(10061)) } }
+        @{ name = 'a socket timeout'; want = 'timeout'
+           make = { [System.Net.WebException]::new('x', [System.Net.Sockets.SocketException]::new(10060)) } }
+        @{ name = 'no route to host'; want = 'unreachable'
+           make = { [System.Net.Sockets.SocketException]::new(10065) } }
+        @{ name = 'a DNS failure'; want = 'dns'
+           make = { [System.Net.WebException]::new('x', [System.Net.WebExceptionStatus]::NameResolutionFailure) } }
+        @{ name = 'a WebException timeout'; want = 'timeout'
+           make = { [System.Net.WebException]::new('x', [System.Net.WebExceptionStatus]::Timeout) } }
+        @{ name = 'an HTTP error status'; want = 'http'
+           make = { [System.Net.WebException]::new('x', [System.Net.WebExceptionStatus]::ProtocolError) } }
+        @{ name = 'a cancelled request (PowerShell 7 timeout)'; want = 'timeout'
+           make = { [System.Threading.Tasks.TaskCanceledException]::new('x') } }
+        @{ name = 'anything else'; want = 'error'
+           make = { [System.InvalidOperationException]::new('x') } }
+    ) {
+        ConvertTo-SpoorProbeResult (& $make) | Should -Be $want
+    }
+
+    It 'fetches the preflight URL under the enrolled sink with a fresh 16-hex token' {
+        $script:SpoorConfig = [pscustomobject]@{ sink_url = 'http://192.168.56.2:8000/sink' }
+        Mock Invoke-WebRequest { [pscustomobject]@{ StatusCode = 204 } }
+        $p = Test-SpoorSinkPath
+        $p.token | Should -Match '\A[0-9a-f]{16}\z'
+        $p.result | Should -Be 'ok'
+        $p.detail | Should -Be 'HTTP 204'
+        Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter {
+            $Uri -eq "http://192.168.56.2:8000/sink/preflight/$($p.token)"
+        }
+        (Test-SpoorSinkPath).token | Should -Not -Be $p.token
+    }
+
+    It 'reports how the request failed instead of throwing' {
+        $script:SpoorConfig = [pscustomobject]@{ sink_url = 'http://192.168.56.2:8000/sink' }
+        Mock Invoke-WebRequest { throw [System.Net.WebException]::new('timed out', [System.Net.WebExceptionStatus]::Timeout) }
+        $p = Test-SpoorSinkPath
+        $p.result | Should -Be 'timeout'
+        $p.detail | Should -Be 'timed out'
     }
 }
 

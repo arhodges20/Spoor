@@ -658,6 +658,47 @@ function Get-SpoorPosture {
     $p
 }
 
+function ConvertTo-SpoorProbeResult($Exception) {
+    # How a request to the sink failed, in preflight's words (REVERSE_RESULTS in
+    # spoor/preflight.py): refused | timeout | unreachable | dns | http | error.
+    $sock = ''; $web = ''; $e = $Exception
+    while ($e) {
+        if ($e -is [System.Net.Sockets.SocketException] -and -not $sock) { $sock = [string]$e.SocketErrorCode }
+        if ($e -is [System.Net.WebException] -and -not $web) { $web = [string]$e.Status }
+        $e = $e.InnerException
+    }
+    if ($sock -eq 'ConnectionRefused') { return 'refused' }
+    if ($sock -eq 'TimedOut' -or $web -eq 'Timeout') { return 'timeout' }
+    if ($sock -in 'HostUnreachable', 'NetworkUnreachable') { return 'unreachable' }
+    if ($sock -in 'HostNotFound', 'NoData', 'TryAgain' -or $web -eq 'NameResolutionFailure') { return 'dns' }
+    if ($web -eq 'ProtocolError') { return 'http' }
+    if ($Exception -and $Exception.GetType().Name -match 'Timeout|TaskCanceled') { return 'timeout' }
+    'error'
+}
+
+function Test-SpoorSinkPath {
+    # Fetch <sink>/preflight/<token> the way techniques reach the sink: Invoke-WebRequest with
+    # this account's proxy settings (the agent's own requests skip the proxy). Spoor counts the
+    # sink as reachable only if the sink saw this token, so a proxy answering in its place
+    # doesn't count. The result feeds preflight's reverse-path row and the sink fallback.
+    $token = (New-SpoorNonce).Substring(0, 16)
+    $url = $script:SpoorConfig.sink_url.TrimEnd('/') + '/preflight/' + $token
+    $probe = @{ token = $token; result = 'ok'; detail = '' }
+    $saved = $ProgressPreference
+    try {
+        $ProgressPreference = 'SilentlyContinue'
+        $r = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 10
+        $probe.detail = 'HTTP ' + [int]$r.StatusCode
+    } catch {
+        $probe.result = ConvertTo-SpoorProbeResult $_.Exception
+        $probe.detail = [string]$_.Exception.Message
+        if ($probe.detail.Length -gt 200) { $probe.detail = $probe.detail.Substring(0, 200) }
+    } finally {
+        $ProgressPreference = $saved
+    }
+    $probe
+}
+
 function Test-SpoorControl($Response) {
     # $true if Spoor told this agent to go away: uninstall itself (UI "Uninstall agent"), or
     # just stop (replaced by a newer install on this machine, which owns the task now).
@@ -682,6 +723,7 @@ function Invoke-SpoorCheckin {
         elevated   = [bool](Test-SpoorElevated)
         latency_ms = $script:SpoorLastRttMs
         posture    = Get-SpoorPosture
+        sink_probe = Test-SpoorSinkPath
     }
     $r = Invoke-SpoorSigned '/agent/v1/checkin' $payload
     Set-SpoorLastContact (Get-SpoorNow)

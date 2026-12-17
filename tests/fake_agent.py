@@ -153,6 +153,17 @@ class FakeAgent:
         "ps_version": "5.1.22621.2506",
     }  # fmt: skip
 
+    def sink_probe(self, reach: bool = True, result: str = "ok") -> dict:
+        """Test-SpoorSinkPath: fetch <sink>/preflight/<token> unless ``reach`` is False (then
+        report ``result`` without the sink seeing anything, as behind a blocking firewall or a
+        proxy that answers in Spoor's place)."""
+        token = secrets.token_hex(8)
+        if reach:
+            path = self.sink_url.split("://", 1)[1].split("/", 1)[1]
+            r = self.client.get(f"/{path}/preflight/{token}")
+            assert r.status_code == 204, r.text
+        return {"token": token, "result": result, "detail": "" if reach else result}
+
     def checkin(self, *, ts: int | None = None, **overrides) -> tuple[int, dict]:
         """What Invoke-SpoorCheckin sends (Get-SpoorPosture, as on a well-set-up lab VM)."""
         payload = {
@@ -163,6 +174,8 @@ class FakeAgent:
             "latency_ms": 12,
             "posture": dict(self.POSTURE),
         } | overrides
+        if "sink_probe" not in payload:
+            payload["sink_probe"] = self.sink_probe()
         status, data, _ = self.signed("/agent/v1/checkin", payload, ts=ts)
         return status, data
 

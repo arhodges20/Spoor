@@ -61,7 +61,7 @@ def test_posture_is_sanitised(admin, lab_app, clock):
     posture = db.current_agent(tid).posture
     assert "evil" not in posture and len(posture["sysmon"]) == 100
     assert posture["scriptblock"] == "True"  # a bool is not the int 1 the check wants
-    agent.checkin(posture="not a dict", latency_ms=-5)
+    agent.checkin(posture="not a dict", latency_ms=-5, sink_probe=None)
     a = db.current_agent(tid)
     assert a.posture == {} and a.latency_ms is None
 

@@ -20,6 +20,7 @@ MAX_UPLOAD = 64 * 1024
 RATE_LIMIT = 120  # requests ...
 RATE_WINDOW = 60.0  # ... per this many seconds, per source IP
 TOKEN = Path(pattern=r"^[0-9a-f]{8}$")
+PREFLIGHT_TOKEN = Path(pattern=r"^[0-9a-f]{16}$")  # one per reverse-path test (preflight)
 
 STAGE_SCRIPT = "Write-Output 'spoor stage'\n"
 BENIGN_PAGE = (
@@ -93,6 +94,12 @@ def build_router() -> APIRouter:
             if size > MAX_UPLOAD:
                 raise HTTPException(status_code=413, detail="too large")
         record(request, "up", token, size)
+        return Response(status_code=204)
+
+    @router.get("/preflight/{token}", status_code=204)
+    def preflight(request: Request, token: str = PREFLIGHT_TOKEN) -> Response:
+        """Preflight's reverse-path test: the target fetched this, so target -> Spoor works."""
+        hit(request, "preflight", token)
         return Response(status_code=204)
 
     @router.get("/benign", response_class=HTMLResponse)

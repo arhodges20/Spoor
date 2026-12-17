@@ -17,7 +17,9 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from .. import SAFETY_BANNER, __version__, answerkey
+from ..agent.service import save_agent_report
 from ..generator import PROFILES
+from ..hops import spoor_checks
 from ..library import CHANNELS, PHASES
 from ..modes import (
     AGENT,
@@ -371,6 +373,7 @@ def targets_page(request: Request):
         "targets.html",
         targets=targets,
         agents=agent_states(request, targets),
+        spoor_checks=spoor_checks(state(request).spoor_side, bool(targets)),
         edit=None,
         setup=setup(request),
     )
@@ -572,26 +575,39 @@ def agent_status_partial(request: Request, target_id: int):
 
 
 @router.post("/targets/{target_id}/preflight", response_class=HTMLResponse)
-def target_preflight(request: Request, target_id: int):
+def target_preflight(request: Request, target_id: int, network_only: bool = False):
+    """Run preflight v2 for one target. ``network_only`` skips everything that needs a login."""
     s = state(request)
     t = s.db.get_target(target_id)
     if t is None:
         raise HTTPException(status_code=404)
+    now = s.clock()
     if t.is_agent:
-        # Agent targets are checked through the agent, not WinRM/WMI.
-        return render(request, "_preflight.html", target=t)
+        # Nothing to probe from here: re-read the agent's last report (staleness is live).
+        agent = s.db.current_agent(t.id)
+        if agent is not None:
+            save_agent_report(s.db, t.id, agent, now, s.spoor_side)
+        return render(request, "_preflight.html", target=s.db.get_target(target_id))
     settings = s.db.get_settings()
-    overall, checks = run_preflight(
+    report = run_preflight(
         host=t.host,
-        creds=s.db.credentials(t),
+        creds=None if network_only else s.db.credentials(t),
         scope_cidrs=settings["scope_cidrs"],
         channels=settings["channels"],
         executors=s.scheduler.executors,
-        now=s.clock(),
+        now=now,
+        spoor=s.spoor_side,
+        targets_exist=True,
         resolver=s.resolver,
+        sink_hit=s.db.preflight_hit,
         **getattr(s, "preflight_overrides", {}),
     )
-    s.db.set_preflight(target_id, overall, checks, s.clock())
+    status = report.status
+    if network_only and status == "unknown" and t.preflight_status in ("pass", "warn"):
+        status = t.preflight_status  # a clean network test doesn't undo an earlier full pass
+    s.db.set_preflight(target_id, status, report.to_dict(), now)
+    if report.sink_reachable is not None:
+        s.db.set_sink_reachable(target_id, report.sink_reachable)
     return render(request, "_preflight.html", target=s.db.get_target(target_id))
 
 

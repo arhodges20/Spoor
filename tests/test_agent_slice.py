@@ -26,7 +26,7 @@ def test_targets_page_shows_agent_checks_and_never_runs_winrm_preflight(admin, l
     tid, _ = enrolled_agent(lab_app, admin, clock)
     page = admin.get("/targets").text
     assert "Agent reaches Spoor" in page  # enrollment checks fill the preflight panel
-    assert f'hx-post="/targets/{tid}/preflight"' not in page
+    assert "network_only" not in page  # agent targets: "Re-check" re-reads the agent's report
     r = admin.post(f"/targets/{tid}/preflight", headers={"HX-Request": "true"})
     assert r.status_code == 200 and "Agent status" in r.text
     assert lab_app.state.fake.calls == []  # no WinRM/WMI attempt against an agent target

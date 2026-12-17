@@ -90,6 +90,7 @@ def client(app):
 def lab_app(config, db, clock):
     """An app with a 192.168.56.0/24 scope and Docker's gateway as the known NAT address."""
     from spoor.executors.base import FakeExecutor
+    from spoor.hops import SpoorSide
     from spoor.main import create_app
     from tests.agent_lab import DOCKER_GW
 
@@ -97,6 +98,7 @@ def lab_app(config, db, clock):
     fake = FakeExecutor()
     app = create_app(config, executors={"winrm": fake, "wmi": fake}, clock=clock, db=db)
     app.state.agent_nat_addresses = frozenset({DOCKER_GW})
+    app.state.spoor_side = SpoorSide(config.advertise_host, config.port, ["172.18.0.2"], [])
     app.state.fake = fake
     return app
 

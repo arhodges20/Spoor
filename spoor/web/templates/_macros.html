@@ -91,8 +91,8 @@
 <span class="tip" tabindex="0" role="note" aria-label="{{ text }}" data-tip="{{ text }}">{{ icon("help") }}</span>
 {%- endmacro %}
 
-{% macro copy_button(value, label="Copy", cls="btn btn-ghost btn-icon btn-sm") -%}
-<button type="button" class="{{ cls }} copy" data-copy="{{ value }}" aria-label="{{ label }}" title="{{ label }}">{{ icon("copy", "copy-i") }}</button>
+{% macro copy_button(value, label="Copy", cls="btn btn-ghost btn-icon btn-sm", feedback_id="") -%}
+<button type="button" class="{{ cls }} copy" data-copy="{{ value }}" {% if feedback_id %}data-copy-feedback="{{ feedback_id }}"{% endif %} aria-label="{{ label }}" title="{{ label }}">{{ icon("copy", "copy-i") }}</button>
 {%- endmacro %}
 
 {% macro spinner() %}<span class="spinner" aria-hidden="true"></span>{% endmacro %}

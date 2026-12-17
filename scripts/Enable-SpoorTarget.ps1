@@ -88,7 +88,7 @@ if ($CreateUser) {
     if (-not (Get-LocalUser -Name $CreateUser -ErrorAction SilentlyContinue)) {
         $pw = Read-Host -AsSecureString "Password for new local admin '$CreateUser'"
         New-LocalUser -Name $CreateUser -Password $pw -PasswordNeverExpires `
-            -Description 'Spoor lab account (adversary simulation). Remove when done.' | Out-Null
+            -Description 'Spoor lab admin for simulation.' | Out-Null
         $adminGroup = (Get-LocalGroup -SID 'S-1-5-32-544').Name
         Add-LocalGroupMember -Group $adminGroup -Member $CreateUser
         $state.created_user = $CreateUser

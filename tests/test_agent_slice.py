@@ -6,6 +6,7 @@ embedded in the shipped agent.ps1, with FakeAgent standing in for PowerShell.
 
 import base64
 import re
+from pathlib import Path
 
 import pytest
 
@@ -44,6 +45,8 @@ def test_add_agent_target_shows_a_one_time_install_command(admin, lab_app):
     assert token not in str(lab_app.state.db.query("SELECT * FROM enrollment_tokens"))
     page = admin.get(f"/targets/{tid}/agent").text
     assert "Waiting for check-in" in page and "Uninstall-SpoorAgent.ps1" in page
+    assert 'data-copy-feedback="install-copy-feedback"' in page
+    assert 'id="install-copy-feedback"' in page
     assert "waiting for check-in" in admin.get("/targets").text
     # Without the one-time cookie the command can't be shown again; you make a new one.
     admin.cookies.delete(f"spoor_enroll_{tid}", path=f"/targets/{tid}/agent")
@@ -64,8 +67,16 @@ def test_install_script_is_token_gated_and_ships_the_packaged_agent(admin, lab_a
     assert "$taskAction = New-ScheduledTaskAction" in script
     assert "-Action $taskAction" in script
     assert "Enrollment succeeded, but installation did not complete." in script
+    description = re.search(r"-AccountNeverExpires -Description '([^']+)'", script).group(1)
+    assert len(description) <= 48
     bad = agent.client.get("/agent/install.ps1?t=not-a-real-token-at-all")
     assert bad.status_code == 404 and bad.text.startswith("throw ")
+
+
+def test_agentless_setup_account_description_fits_windows_limit():
+    script = (Path(__file__).resolve().parents[1] / "scripts/Enable-SpoorTarget.ps1").read_text()
+    description = re.search(r"New-LocalUser.*?-Description '([^']+)'", script, re.S).group(1)
+    assert len(description) <= 48
 
 
 # ---------------------------------------------------------------------- enrollment

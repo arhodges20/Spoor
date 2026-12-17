@@ -126,7 +126,7 @@ if ($RunAs -eq 'SYSTEM') {
         Set-LocalUser -Name $AccountName -Password $secure
     } else {
         $user = New-LocalUser -Name $AccountName -Password $secure -PasswordNeverExpires `
-            -AccountNeverExpires -Description 'Spoor agent (lab adversary simulator). Known Spoor infrastructure.'
+            -AccountNeverExpires -Description 'Spoor agent for lab simulation.'
     }
     if (-not (Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction SilentlyContinue |
               Where-Object { $_.SID -eq $user.SID })) {

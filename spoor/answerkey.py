@@ -92,6 +92,7 @@ def timeline(db: Database, campaign_id: int) -> list[dict]:
                 "exit_code": s["exit_code"],
                 "output": s["output"],
                 "error": s["error"],
+                "note": s["note"] or "",
                 "sink_hits": hits_by_step.get(s["id"], []),
             }
         )
@@ -119,6 +120,7 @@ def build(db: Database, campaign_id: int, require_revealed: bool = True) -> dict
             "finished_at": iso(campaign["finished_at"]),
             "revealed_at": iso(campaign["revealed_at"]),
             "settings": json.loads(campaign["settings_json"]),
+            "notes": json.loads(campaign["notes_json"] or "[]"),
         },
         "counts": {
             "attack": sum(r["category"] == "attack" for r in rows),

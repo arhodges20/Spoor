@@ -80,6 +80,9 @@
       </div>
     </div>
     <div class="card-body">
+      {% if key.campaign.notes %}
+      <div class="callout info" style="margin-bottom: var(--s-3)">{{ ui.icon("info") }}<div>{% for n in key.campaign.notes %}{{ n }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div></div>
+      {% endif %}
       <div class="legend" aria-label="Tactic colours">
         {% for t in key.timeline|selectattr("category", "equalto", "attack")|map(attribute="tactic")|unique %}
         <span style="--tc: var(--t-{{ t }}, var(--t-benign))"><i></i>{{ t }}</span>
@@ -107,6 +110,7 @@
               {% if r.account %}<span class="mono">{{ r.account }}</span>{% endif %}
               {% if r.exit_code is not none %}<span class="mono">rc={{ r.exit_code }}</span>{% endif %}
             </div>
+            {% if r.note %}<div class="tl-note">{{ ui.icon("info") }} {{ r.note }}</div>{% endif %}
             <details class="tl-cmd">
               <summary>{{ ui.icon("chevron-right") }} Command{% if r.output or r.error %} &amp; output{% endif %}{% if r.sink_hits %} · {{ r.sink_hits|length }} sink hit{{ 's' if r.sink_hits|length != 1 }}{% endif %}
                 <span class="tl-preview">{{ r.command_as_run[:160] }}</span></summary>

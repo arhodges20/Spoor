@@ -313,22 +313,34 @@ legal fills, so the three layers agree.
 
 ## 4. Sink fallback
 
-Preflight records, per target, whether the target can reach the sink (reverse path, section 5.5).
-The generator takes a `sink_reachable: bool`:
+Preflight records, per target, whether the target can reach the sink (reverse path, section 5.1
+step 5; for agent targets, the agent's own probe at check-in). It is stored as
+`targets.sink_reachable`: `NULL` = never tested (treated as reachable), `1` = reachable,
+`0` = unreachable.
 
-- **Reachable** (default): unchanged.
-- **Unreachable**: for each technique tagged `needs_sink` (HTTP beacon, download cradle, exfil
-  POST), the generator deterministically either swaps to a `fallback` variant that targets a
-  `*.invalid` domain or a local-only action, or (no fallback) **skips** it and picks another
-  technique so the campaign keeps its length. The answer key annotates the step:
-  `"sink unreachable: beacon used DNS to spoor-c2.invalid"`.
+- **Reachable or unknown**: the plan is byte-for-byte what it was before this feature; the
+  substitution code consumes no randomness in that case.
+- **Unreachable**: after the target is chosen, every chosen technique whose command uses
+  `@@sink@@` (the derived `Technique.needs_sink` property, no YAML flag needed) is replaced:
+  1. by its `fallback:` technique when it names one (HTTP beacon → DNS beacon to a `*.invalid`
+     name; download cradle / exfil POST → the same command shape aimed at `*.invalid`), or
+  2. otherwise by a weighted pick of another technique of the same tactic that needs no sink, or
+  3. if the tactic has nothing offline, the step is dropped and the plan says so.
+  Sink-needing noise is simply left out. A campaign therefore **never stalls** on a one-way
+  network (a common lab reality: outbound-only target VLANs).
 
-Determinism is preserved: the swap is driven only by `random.Random(seed)` and the boolean, no
-clock, no globals. A campaign **never stalls** because the network is one-way — a classic lab
-reality (outbound-only target VLANs).
+The answer key carries the explanation per step (`Step.note`, e.g. *"Sink unreachable: HTTP beacon
+to sink replaced by DNS beacon (.invalid)."*) and per campaign (`Plan.notes`), stored in
+`steps.note` / `campaigns.notes_json` and shown on the campaign page.
 
-YAML gains optional `needs_sink: true` and `fallback: "<cmd with @@...@@ and *.invalid>"`, both
-validated by `library.py` (the fallback goes through the same denylist + URL check).
+YAML: `fallback: <technique id>` on the original and `fallback_only: true` on variants that exist
+only as substitutes (never picked on their own). Fallback variants are ordinary techniques, so they
+go through the same denylist, URL (`*.invalid`) check and agent allowlist as everything else.
+`library.check_fallbacks` refuses a fallback that is missing, needs the sink itself, belongs to
+another tactic, or modifies the system when the original does not.
+
+Determinism: the swap is driven only by `random.Random(seed)` and the stored flag (no clock, no
+globals), so the same seed and flag always give the same plan.
 
 ---
 
@@ -432,8 +444,9 @@ CREATE TABLE enrollment_tokens (
 );
 ```
 
-- `targets.preflight_json` gains `sink_reachable` and the v2 hop model (back-compatible: old rows
-  just lack the new keys).
+- `targets.preflight_json` gains the v2 hop model (back-compatible: old rows just lack the new
+  keys); the reverse-path result is also kept as its own column `targets.sink_reachable` so the
+  generator can read it. `steps.note` and `campaigns.notes_json` hold the sink-fallback notes.
 - `campaigns` gains `mode` (the campaign's transport); `steps.channel` takes the new value
   `agent`. The answer-key renderer shows mode + channel per step.
 - Migration lives in `db.py` (`PRAGMA user_version`): bump to 1, `ALTER TABLE` guarded by a check

@@ -40,7 +40,10 @@ CREATE TABLE IF NOT EXISTS targets (
     preflight_at     REAL,
     -- agent | agentless. The column default only applies to rows migrated from before modes
     -- existed (they were set up for remoting); the app always inserts an explicit mode.
-    mode             TEXT NOT NULL DEFAULT 'agentless'
+    mode             TEXT NOT NULL DEFAULT 'agentless',
+    -- Can the target reach Spoor's sink? 1 yes, 0 no (the generator swaps sink techniques for
+    -- offline variants), NULL not checked yet (treated as yes). Set by preflight.
+    sink_reachable   INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS campaigns (
@@ -57,7 +60,8 @@ CREATE TABLE IF NOT EXISTS campaigns (
     revealed_at   REAL,
     forwarded_at  REAL,
     settings_json TEXT NOT NULL,
-    mode          TEXT NOT NULL DEFAULT 'agentless'     -- the target's mode when generated
+    mode          TEXT NOT NULL DEFAULT 'agentless',    -- the target's mode when generated
+    notes_json    TEXT                                  -- generator notes (e.g. sink fallback)
 );
 
 CREATE TABLE IF NOT EXISTS steps (
@@ -79,6 +83,7 @@ CREATE TABLE IF NOT EXISTS steps (
     grp           INTEGER NOT NULL,
     ok_exit_codes TEXT NOT NULL,
     source        TEXT NOT NULL DEFAULT 'spoor',        -- v0.2: beachhead/pivot host id
+    note          TEXT,                                 -- e.g. why the generator swapped it
     target_id     INTEGER NOT NULL,
     -- pending | dispatched | done | failed | blocked | unreachable | skipped | lost | aborted
     status        TEXT NOT NULL DEFAULT 'pending',
@@ -153,6 +158,9 @@ SCHEMA_VERSION = 1
 ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("targets", "mode", "TEXT NOT NULL DEFAULT 'agentless'"),
     ("campaigns", "mode", "TEXT NOT NULL DEFAULT 'agentless'"),
+    ("targets", "sink_reachable", "INTEGER"),
+    ("campaigns", "notes_json", "TEXT"),
+    ("steps", "note", "TEXT"),
     ("agents", "checkin_at", "REAL"),
     ("agents", "latency_ms", "INTEGER"),
     ("agents", "skew_s", "REAL"),
@@ -213,6 +221,7 @@ class Target:
     preflight_json: str | None
     preflight_at: float | None
     mode: str = AGENTLESS
+    sink_reachable: int | None = None
 
     @property
     def is_agent(self) -> bool:
@@ -399,6 +408,10 @@ class Database:
             (status, json.dumps(results), now, target_id),
         )
 
+    def set_sink_reachable(self, target_id: int, reachable: bool | None) -> None:
+        value = None if reachable is None else int(bool(reachable))
+        self.execute("UPDATE targets SET sink_reachable=? WHERE id=?", (value, target_id))
+
     # ------------------------------------------------------------------ campaigns
     def create_campaign(
         self, plan, target: Target, settings: dict, trigger: str, now: float
@@ -407,7 +420,8 @@ class Database:
         with self._lock:
             cid = self.execute(
                 "INSERT INTO campaigns(seed, profile, target_id, target_name, target_host, "
-                "trigger, status, created_at, settings_json, mode) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                "trigger, status, created_at, settings_json, mode, notes_json) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     plan.seed,
                     plan.profile,
@@ -419,14 +433,15 @@ class Database:
                     now,
                     json.dumps(settings),
                     target.mode,
+                    json.dumps(list(getattr(plan, "notes", []))),
                 ),
             )
             for s in plan.steps:
                 self.execute(
                     "INSERT INTO steps(campaign_id, idx, technique_id, attack_id, name, tactic, "
                     "shell, command, channel, is_noise, is_cleanup, offset_s, due_at, token, grp, "
-                    "ok_exit_codes, source, target_id) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "ok_exit_codes, source, target_id, note) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         cid,
                         s.idx,
@@ -446,6 +461,7 @@ class Database:
                         json.dumps(s.ok_exit_codes),
                         s.source,
                         target.id,
+                        getattr(s, "note", "") or None,
                     ),
                 )
         return cid

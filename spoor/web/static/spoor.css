@@ -875,3 +875,7 @@ details:not([open]) > summary.card-head { border-bottom: 0; }
 .agent-install ul { margin: 0; padding-left: 1.25rem; display: grid; gap: var(--s-1); }
 .plain-fieldset[hidden] { display: none; }
 @media (prefers-reduced-motion: reduce) { .callout.waiting .spinner { animation: none; } }
+
+/* A generator note on a timeline step (e.g. a sink fallback swap). */
+.tl-note { display: flex; gap: var(--s-1); align-items: center; margin-top: var(--s-1); color: var(--text-muted); font-size: var(--fs-xs); }
+.tl-note .i { width: 14px; height: 14px; flex: none; }

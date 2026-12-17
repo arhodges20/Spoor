@@ -59,8 +59,13 @@ def render() -> str:
                 if t.repeat
                 else ""
             )  # noqa: E501
+            name = cell(t.name)
+            if t.fallback:
+                name += f" (no sink: `{t.fallback}`)"
+            if t.fallback_only:
+                name += " (only as a no-sink fallback)"
             lines.append(
-                f"| `{t.id}` | {attack} | {cell(t.name)} | {t.shell} | {t.loudness} | "
+                f"| `{t.id}` | {attack} | {name} | {t.shell} | {t.loudness} | "
                 f"{t.weight} | {'yes' if t.modifies_system else ''} | {repeat} | "
                 f"`{cell(t.command)}` | {('`' + cell(t.cleanup) + '`') if t.cleanup else ''} |"
             )

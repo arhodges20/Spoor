@@ -87,10 +87,20 @@ class Technique:
     repeat_interval: tuple[int, int] | None = None
     channels: tuple[str, ...] = CHANNELS
     ok_exit_codes: tuple[int, ...] = (0,)
+    # Sink fallback: when a target can't reach Spoor's sink, a technique that needs it is
+    # replaced by ``fallback`` (another technique's id). ``fallback_only`` techniques exist only
+    # for that and are never picked on their own.
+    fallback: str | None = None
+    fallback_only: bool = False
 
     @property
     def is_noise(self) -> bool:
         return self.tactic == BENIGN
+
+    @property
+    def needs_sink(self) -> bool:
+        """Does this technique talk to Spoor's sink (and so need the target to reach it)?"""
+        return "@@sink@@" in self.command or "@@sink@@" in (self.cleanup or "")
 
 
 @dataclass
@@ -218,7 +228,33 @@ def parse_technique(raw: dict) -> Technique:
         repeat_interval=repeat_interval,
         channels=channels,
         ok_exit_codes=tuple(int(c) for c in raw.get("ok_exit_codes", (0,))),
+        fallback=str(raw["fallback"]) if raw.get("fallback") else None,
+        fallback_only=bool(raw.get("fallback_only", False)),
     )
+
+
+def check_fallbacks(lib: Library) -> None:
+    """A fallback must exist, work without the sink, and do the same kind of thing."""
+    problems = []
+    for t in lib.all():
+        if t.fallback is None:
+            continue
+        fb = lib.techniques.get(t.fallback)
+        if fb is None:
+            problems.append(f"{t.id}: fallback {t.fallback!r} is not a technique")
+        elif fb.needs_sink:
+            problems.append(f"{t.id}: fallback {fb.id} needs the sink too")
+        elif fb.tactic != t.tactic:
+            problems.append(f"{t.id}: fallback {fb.id} is {fb.tactic}, not {t.tactic}")
+        elif fb.modifies_system and not t.modifies_system:
+            problems.append(f"{t.id}: fallback {fb.id} changes the system and {t.id} doesn't")
+        if not t.needs_sink:
+            problems.append(f"{t.id}: has a fallback but doesn't use @@sink@@")
+    for t in lib.all():
+        if t.fallback_only and t.needs_sink:
+            problems.append(f"{t.id}: fallback_only techniques must not need the sink")
+    if problems:
+        raise LibraryError("; ".join(problems))
 
 
 def load_library(directory: Path | str = TECHNIQUES_DIR) -> Library:
@@ -236,6 +272,7 @@ def load_library(directory: Path | str = TECHNIQUES_DIR) -> Library:
             if tech.id in lib.techniques:
                 raise LibraryError(f"duplicate technique id: {tech.id}")
             lib.techniques[tech.id] = tech
+    check_fallbacks(lib)
     return lib
 
 

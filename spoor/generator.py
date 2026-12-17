@@ -115,6 +115,7 @@ class Step:
     group: int  # technique-instance number; a cleanup shares its attack's group
     ok_exit_codes: list[int] = field(default_factory=lambda: [0])
     source: str = "spoor"  # v0.2: beachhead/pivot host the step runs from
+    note: str = ""  # shown in the answer key, e.g. why a technique was swapped
 
 
 @dataclass
@@ -123,6 +124,7 @@ class Plan:
     profile: str
     target_id: int
     steps: list[Step]
+    notes: list[str] = field(default_factory=list)  # campaign-level, for the answer key
 
     def to_dict(self) -> dict:
         return {
@@ -130,6 +132,7 @@ class Plan:
             "profile": self.profile,
             "target_id": self.target_id,
             "steps": [asdict(s) for s in self.steps],
+            "notes": list(self.notes),
         }
 
 
@@ -193,11 +196,15 @@ def generate(
         seed = new_seed()
     rng = random.Random(seed)
 
-    target_ids = sorted(t["id"] if isinstance(t, dict) else t.id for t in targets)
-    modes = {
-        (t["id"] if isinstance(t, dict) else t.id): (
-            t.get("mode") if isinstance(t, dict) else getattr(t, "mode", None)
-        )
+    def attr(t, name):
+        return t.get(name) if isinstance(t, dict) else getattr(t, name, None)
+
+    target_ids = sorted(attr(t, "id") for t in targets)
+    modes = {attr(t, "id"): attr(t, "mode") for t in targets}
+    # No only when preflight showed the target can't reach the sink (False, or 0 from the
+    # database); unknown (None) counts as yes.
+    sink_ok = {
+        attr(t, "id"): attr(t, "sink_reachable") is None or bool(attr(t, "sink_reachable"))
         for t in targets
     }
     if not target_ids:
@@ -219,7 +226,11 @@ def generate(
             return False
         return bool(_allowed_channels(t, enabled_channels))
 
-    pool = [t for t in library.attacks() if t.tactic in settings.tactics and usable(t)]
+    pool = [
+        t
+        for t in library.attacks()
+        if t.tactic in settings.tactics and usable(t) and not t.fallback_only
+    ]
 
     # 2. Walk the kill chain, choosing techniques per phase.
     chosen: list[Technique] = []
@@ -250,6 +261,21 @@ def generate(
 
     # 3 + 4. Lay out offsets and channels; one target per campaign (v0.1).
     target_id = rng.choice(target_ids)  # v0.2: per-step targets for pivoting A->B->C
+    notes: list[str] = []
+    step_notes: dict[int, str] = {}  # group -> note
+    if not sink_ok[target_id]:
+        # The target can't reach Spoor's sink (a one-way lab VLAN, say). Swap sink techniques
+        # for their offline variant, or another technique of the same tactic, so the campaign
+        # keeps its shape instead of stalling on HTTP that can never arrive. Only this branch
+        # draws extra random numbers, so plans for reachable targets are unchanged.
+        chosen, step_notes, notes = _without_sink(
+            rng, library, chosen, pool, usable, settings.difficulty
+        )
+        if not chosen:
+            raise ValueError(
+                "The target can't reach Spoor's sink and every technique picked needs it. "
+                "Enable more tactics, or fix the path back to Spoor (see preflight)."
+            )
     steps: list[Step] = []
     cleanups: list[tuple[Technique, dict[str, str], str, int]] = []
     t = rng.uniform(5, 30)
@@ -262,7 +288,10 @@ def generate(
         for r in range(repeats):
             if r > 0:
                 t += rng.uniform(*tech.repeat_interval)
-            steps.append(_step(tech, tech.command, params, channel, t, group, cleanup=False))
+            steps.append(
+                _step(tech, tech.command, params, channel, t, group, cleanup=False,
+                      note=step_notes.get(group, ""))
+            )  # fmt: skip
         if tech.cleanup:
             cleanups.append((tech, params, channel, group))
         gap = rng.uniform(*persona.gap)
@@ -280,6 +309,12 @@ def generate(
 
     # 6. Benign noise sprinkled across the attack span.
     noise_pool = [t for t in library.noise() if usable(t)]
+    if not sink_ok[target_id]:
+        offline = [t for t in noise_pool if not t.needs_sink]
+        if len(offline) < len(noise_pool):
+            left_out = ", ".join(t.name for t in noise_pool if t.needs_sink)
+            notes.append(f"Sink unreachable: noise that needs it was left out ({left_out}).")
+        noise_pool = offline
     if noise_pool and settings.noise > 0:
         slots = 3 * len(chosen) + 3 * settings.difficulty
         group = len(chosen)
@@ -304,10 +339,43 @@ def generate(
     steps.sort(key=lambda s: (s.offset_s, s.is_cleanup, s.group))
     for i, s in enumerate(steps):
         s.idx = i
-    return Plan(seed=seed, profile=persona.name, target_id=target_id, steps=steps)
+    return Plan(seed=seed, profile=persona.name, target_id=target_id, steps=steps, notes=notes)
 
 
-def _step(tech, template, params, channel, offset, group, cleanup: bool) -> Step:
+def _without_sink(rng, library, chosen, pool, usable, difficulty):
+    """Replace techniques that need the sink.
+
+    In order of preference: the technique's own ``fallback`` (an offline variant), then
+    another technique of the same tactic that doesn't need the sink, else it is dropped.
+    Returns (new chosen list, {group index: step note}, [campaign notes]).
+    """
+    out: list[Technique] = []
+    step_notes: dict[int, str] = {}
+    notes: list[str] = []
+    for tech in chosen:
+        if not tech.needs_sink:
+            out.append(tech)
+            continue
+        taken = {t.id for t in out} | {t.id for t in chosen if not t.needs_sink}
+        fallback = library.techniques.get(tech.fallback) if tech.fallback else None
+        if fallback is not None and usable(fallback) and fallback.id not in taken:
+            step_notes[len(out)] = f"Sink unreachable: {tech.name} replaced by {fallback.name}."
+            out.append(fallback)
+            continue
+        others = [
+            t for t in pool if t.tactic == tech.tactic and not t.needs_sink and t.id not in taken
+        ]
+        if others:
+            weights = [t.weight * _difficulty_factor(t, difficulty) for t in others]
+            pick = _weighted_sample(rng, others, weights, 1)[0]
+            step_notes[len(out)] = f"Sink unreachable: {tech.name} skipped; {pick.name} instead."
+            out.append(pick)
+        else:
+            notes.append(f"Sink unreachable: {tech.name} skipped (no offline variant).")
+    return out, step_notes, notes
+
+
+def _step(tech, template, params, channel, offset, group, cleanup: bool, note: str = "") -> Step:
     return Step(
         idx=-1,
         technique_id=tech.id,
@@ -323,4 +391,5 @@ def _step(tech, template, params, channel, offset, group, cleanup: bool) -> Step
         token=params["hex"],
         group=group,
         ok_exit_codes=[0, 1] if cleanup else list(tech.ok_exit_codes),
+        note=note,
     )

@@ -47,6 +47,7 @@
               <span class="tag">Agent</span>
               {% if ag.agent and ag.agent.status == 'uninstalling' %}<a class="small" href="/targets/{{ t.id }}/agent">uninstalling</a>
               {% elif ag.agent and ag.stale %}<span class="faint small">stale</span>
+              {% elif ag.agent and ag.agent.checkin_at is none %}<span class="faint small">awaiting first check-in</span>
               {% elif ag.agent %}<span class="faint small">seen {{ ag.agent.last_seen|ts }}</span>
               {% elif ag.waiting %}<a class="small" href="/targets/{{ t.id }}/agent">waiting for check-in</a>
               {% else %}<a class="small" href="/targets/{{ t.id }}/agent">not installed</a>{% endif %}
@@ -58,7 +59,7 @@
             {% if t.preflight and not winrm_ok and 'wmi_exec' not in ok_checks %}<span class="faint small">none working</span>{% endif %}
             {% endif %}
           </td>
-          <td><span id="pf-badge-{{ t.id }}">{{ ui.badge(t.preflight_status) }}</span></td>
+          <td><span id="pf-badge-{{ t.id }}">{{ ui.preflight_badge(t, ag) }}</span></td>
           <td class="mono small muted hide-sm">{{ t.preflight_at|ts }}</td>
           <td class="actions">
             <details class="menu">

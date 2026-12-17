@@ -23,9 +23,10 @@ from tests.fake_agent import FakeAgent
 
 # ---------------------------------------------------------------------- install + UI
 def test_targets_page_shows_agent_checks_and_never_runs_winrm_preflight(admin, lab_app, clock):
-    tid, _ = enrolled_agent(lab_app, admin, clock)
+    tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
     page = admin.get("/targets").text
-    assert "Agent reaches Spoor" in page  # enrollment checks fill the preflight panel
+    assert "Agent reaches Spoor" in page
     assert "network_only" not in page  # agent targets: "Re-check" re-reads the agent's report
     r = admin.post(f"/targets/{tid}/preflight", headers={"HX-Request": "true"})
     assert r.status_code == 200 and "Agent status" in r.text
@@ -74,7 +75,9 @@ def test_enroll_from_the_target_itself(admin, lab_app, clock):
     t = db.get_target(tid)
     assert t.preflight_status == "pass"
     assert lab_app.state.scheduler.eligible_targets(db.get_settings())[0].id == tid
-    assert "Agent connected" in admin.get(f"/targets/{tid}/agent/status").text
+    status_page = admin.get(f"/targets/{tid}/agent/status").text
+    assert "Agent enrolled" in status_page and "Agent connected" not in status_page
+    assert 'hx-trigger="every 3s"' in status_page
     # Single use.
     status, data = agent.enroll()
     assert status == 403 and "already used" in data["error"]
@@ -276,3 +279,40 @@ def test_manual_campaign_started_while_paused_reaches_the_agent(admin, lab_app, 
     agent.poll_until_idle()
     steps = db.campaign_steps(cid)
     assert any(not s["is_cleanup"] and s["status"] == "done" for s in steps)
+
+
+def test_incomplete_install_never_reports_connected(admin, lab_app, clock):
+    tid, _ = enrolled_agent(lab_app, admin, clock)
+    for path in ("/targets", f"/wizard?step=3&target={tid}", f"/targets/{tid}/agent"):
+        page = admin.get(path).text
+        assert "Installation is unconfirmed" in page
+        assert "Agent connected" not in page and "The agent is healthy" not in page
+    clock.advance(256)
+    status = admin.get(f"/targets/{tid}/agent/status").text
+    assert "Agent is stale" in status and "No first check-in" in status
+    assert "Agent connected" not in status
+
+
+def test_first_report_then_stale_cached_preflight(admin, lab_app, clock):
+    tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
+    status = f"/targets/{tid}/agent/status"
+    connected = admin.get(status).text
+    assert "Agent connected" in connected and 'hx-trigger="every 15s"' in connected
+    clock.advance(256)
+    assert "Agent is stale" in admin.get(status).text
+    page = admin.get("/targets").text
+    assert "Cached preflight" in page and "Agent is stale" in page
+    assert "The agent is healthy" not in page and "last check-in 0 s ago" not in page
+    result = admin.post(f"/targets/{tid}/preflight", headers={"HX-Request": "true"}).text
+    assert "256 s" in result and "Agent is stale" in result
+    assert lab_app.state.fake.calls == []
+
+
+def test_stale_warning_is_marked_as_cached(admin, lab_app, clock):
+    tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin(elevated=False)
+    assert lab_app.state.db.get_target(tid).preflight_status == "warn"
+    clock.advance(256)
+    page = admin.get("/targets").text
+    assert "Agent is stale" in page and "<details><summary>View cached diagnostics" in page

@@ -304,6 +304,7 @@ def wizard(request: Request, step: int = 1, target: int | None = None):
         steps=WIZARD_STEPS,
         targets=targets,
         target=chosen,
+        agents=agent_states(request, [chosen]) if chosen and step == 3 else {},
         advertise_host=s.config.advertise_host,
         setup=setup(request),
     )
@@ -589,7 +590,12 @@ def target_preflight(request: Request, target_id: int, network_only: bool = Fals
         agent = s.db.current_agent(t.id)
         if agent is not None:
             save_agent_report(s.db, t.id, agent, now, s.spoor_side)
-        return render(request, "_preflight.html", target=s.db.get_target(target_id))
+        return render(
+            request,
+            "_preflight.html",
+            target=s.db.get_target(target_id),
+            agents=agent_states(request, [t]),
+        )
     settings = s.db.get_settings()
     report = run_preflight(
         host=t.host,

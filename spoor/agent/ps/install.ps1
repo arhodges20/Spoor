@@ -98,7 +98,13 @@ $reply = $null
 # 4. The account the agent runs as, and its scheduled task.
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument (
     "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Root\agent.ps1`"")
-$trigger = New-ScheduledTaskTrigger -AtStartup
+# At startup, and every 5 minutes as a watchdog: Task Scheduler's restart-on-failure only covers
+# a task that fails to *start*, so if the agent ever exits, the next tick brings it back.
+# MultipleInstances IgnoreNew makes the tick a no-op while the agent is running.
+$trigger = @(
+    (New-ScheduledTaskTrigger -AtStartup),
+    (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5))
+)
 $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
     -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew

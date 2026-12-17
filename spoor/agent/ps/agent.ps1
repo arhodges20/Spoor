@@ -587,7 +587,7 @@ function Invoke-SpoorTask($Task) {
         Write-SpoorLog "step $($Task.step_id) ($($Task.technique_id), $($Task.phase)): $($result.outcome) $($result.exit_code)"
     }
     $result.step_id = [int64]$Task.step_id
-    $result.account = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $result.account = Get-SpoorAccountName
     for ($try = 1; $try -le 3; $try++) {
         try { [void](Invoke-SpoorSigned '/agent/v1/result' $result); return }
         catch { Write-SpoorLog "result for step $($Task.step_id) not delivered (try $try): $($_.Exception.Message)"; Start-Sleep -Seconds 5 }
@@ -601,6 +601,11 @@ function Get-SpoorLocalIp([string] $Url) {
     $udp = New-Object Net.Sockets.UdpClient
     try { $udp.Connect($u.Host, $u.Port); $udp.Client.LocalEndPoint.Address.ToString() }
     finally { $udp.Close() }
+}
+
+function Get-SpoorAccountName {
+    try { [Security.Principal.WindowsIdentity]::GetCurrent().Name }
+    catch { "$env:USERDOMAIN\$env:USERNAME" }   # off Windows (the Pester tests run on Linux too)
 }
 
 function Test-SpoorElevated {
@@ -678,7 +683,7 @@ function Start-SpoorAgent([switch] $Once) {
     $script:SpoorLastRttMs = $null
     $script:SpoorCheckinEvery = 600
     $script:SpoorNextCheckin = 0     # check in right away
-    Write-SpoorLog "agent $SpoorAgentVersion starting as $([Security.Principal.WindowsIdentity]::GetCurrent().Name)"
+    Write-SpoorLog "agent $SpoorAgentVersion starting as $(Get-SpoorAccountName)"
     while ($true) {
         $state = 'idle'
         try {
@@ -702,10 +707,13 @@ function Start-SpoorAgent([switch] $Once) {
 }
 
 if (-not $NoMain) {
-    try {
-        if ($Action -eq 'once') { Start-SpoorAgent -Once } else { Start-SpoorAgent }
-    } catch {
-        Write-SpoorLog "agent crashed: $($_.Exception.Message)"
-        exit 1   # the scheduled task restarts us
+    if ($Action -eq 'once') { Start-SpoorAgent -Once; return }
+    # Start-SpoorAgent returns when Spoor says stop (or after self-uninstalling). Anything it
+    # throws (a missing or unreadable agent.json, say) is logged and retried a minute later;
+    # the scheduled task's 5-minute watchdog covers the process itself dying.
+    while ($true) {
+        try { Start-SpoorAgent; break }
+        catch { Write-SpoorLog "agent error, restarting in 60 s: $($_.Exception.Message)" }
+        Start-Sleep -Seconds 60
     }
 }

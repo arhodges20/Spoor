@@ -93,7 +93,10 @@ half-installing. The installer deletes itself afterwards.
      `SeDenyRemoteInteractiveLogonRight`, set via `secedit`), so it can't be used as a backdoor
      login — it can only run the scheduled task (a batch logon).
 3. Registers a scheduled task **`Spoor Agent`** that runs the agent at startup and restarts on
-   failure (`-RestartCount 999 -RestartInterval PT1M`).
+   failure (`-RestartCount 999 -RestartInterval PT1M`, no execution time limit). Task Scheduler's
+   restart-on-failure only covers a task that fails to *start*, so the task also has a 5-minute
+   repeating trigger as a watchdog (`MultipleInstances IgnoreNew` makes it a no-op while the agent
+   runs), and the agent's own main loop logs and retries anything unexpected after a minute.
 4. Enrolls (see 2.2) and starts the first poll loop.
 
 Plain PowerShell only — **no compiled binary** (Defender quarantines unknown EXEs, and a binary
@@ -454,6 +457,13 @@ server-side template check. Results go through the same `classify()` as the push
 the answer key, retry and "lost step" housekeeping are shared. (An earlier draft of this doc had
 an `AgentExecutor` in the executors dict; the pull model is simpler because the server never has
 to hold a connection open to a host.)
+
+**Pester.** `tests/agent/Agent.Tests.ps1` dot-sources `agent.ps1 -NoMain` and checks request and
+response MACs, `Test-SpoorResponse` (unsigned, replayed to another nonce, wrong key, tampered
+body or status, stale), every command and sink-URL case in `tests/agent/vectors.json`, launch
+lines, that a tampered task never starts a process, timeout clamping, 410/uninstall handling,
+self-expiry, log rotation, and that the scripts parse. HTTP, processes and uninstall are mocked.
+CI runs it with `pwsh` on `ubuntu-latest` (job `agent`).
 
 Actual layout: the PowerShell lives in `spoor/agent/ps/` (packaged with the wheel, so the image
 serves it) and `scripts/gen_agent_allowlist.py` writes both the allowlist block inside

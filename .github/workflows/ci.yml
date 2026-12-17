@@ -30,9 +30,34 @@ jobs:
         run: |
           python scripts/gen_techniques_md.py
           git diff --exit-code docs/TECHNIQUES.md
+      - name: Agent allowlist and test vectors up to date
+        run: |
+          python scripts/gen_agent_allowlist.py
+          git diff --exit-code spoor/agent/ps scripts/Uninstall-SpoorAgent.ps1 tests/agent/vectors.json
+
+  # The PowerShell agent's signature and template checks, run against the same vectors as the
+  # Python tests (tests/agent/vectors.json). Nothing touches a network or the machine.
+  agent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Pester
+        shell: pwsh
+        run: |
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force
+      - name: Pester
+        shell: pwsh
+        run: |
+          Import-Module Pester -RequiredVersion 5.7.1
+          $c = New-PesterConfiguration
+          $c.Run.Path = 'tests/agent'
+          $c.Run.Exit = $true
+          $c.Output.Verbosity = 'Detailed'
+          Invoke-Pester -Configuration $c
 
   image:
-    needs: test
+    needs: [test, agent]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

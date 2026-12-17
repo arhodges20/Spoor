@@ -168,6 +168,7 @@ def test_campaign_runs_end_to_end_through_the_agent(admin, lab_app, clock):
     assert key["campaign"]["mode"] == AGENT
     for row, step in zip(key["timeline"], db.campaign_steps(cid), strict=True):
         assert row["status"] == "done", row
+        assert row["mode"] == AGENT
         assert row["channel"] == AGENT_CHANNEL
         assert row["command_as_run"] == agent_command_line(step["shell"], step["command"])
         assert row["account"] == "WIN11-1\\spoor-agent"

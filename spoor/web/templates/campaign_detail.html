@@ -112,7 +112,7 @@
             <div class="tl-sub">
               <span class="tl-clock mono">{{ (r.time or '')[11:19] }}</span>
               {% if r.category == 'attack' %}<span class="tl-tactic">{{ r.tactic }}</span>{% endif %}
-              <span>{{ r.channel|upper }}</span>
+              <span title="Mode and channel">{{ "Agent" if r.mode == "agent" else "Agentless · " ~ (r.channel|upper) }}</span>
               <span class="mono">{{ r.source }} → {{ r.target }}</span>
               {% if r.account %}<span class="mono">{{ r.account }}</span>{% endif %}
               {% if r.exit_code is not none %}<span class="mono">rc={{ r.exit_code }}</span>{% endif %}

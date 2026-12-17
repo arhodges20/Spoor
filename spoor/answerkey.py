@@ -16,6 +16,7 @@ from .agent.launch import agent_command_line
 from .db import Database
 from .executors.base import encoded_command_line
 from .executors.wmi import wmi_command_line
+from .modes import AGENT, AGENT_CHANNEL, AGENTLESS
 from .scope import is_private, system_resolver
 
 log = logging.getLogger("spoor.answerkey")
@@ -82,6 +83,9 @@ def timeline(db: Database, campaign_id: int) -> list[dict]:
                 "attack_id": s["attack_id"],
                 "technique_id": s["technique_id"],
                 "technique": s["name"],
+                # How this step reached the target: the agent channel is agent mode, WinRM and
+                # WMI are agentless. Derived from the channel so the two can never disagree.
+                "mode": AGENT if s["channel"] == AGENT_CHANNEL else AGENTLESS,
                 "channel": s["channel"],
                 "source": s["source_ip"] or s["source"],
                 "target": f"{campaign['target_name']} ({target_ip})",

@@ -34,15 +34,33 @@ def fresh(config, db, clock):
         "share_check": lambda addr, creds: (True, "ADMIN$ readable"),
     }
     with TestClient(app) as c:
-        c.auth = AUTH
+        sign_in(c)
         yield c, app
 
 
-def test_pages_require_auth(fresh):
-    c, _ = fresh
+def sign_in(c, password=AUTH[1]):
+    return c.post(
+        "/login", data={"username": AUTH[0], "password": password}, follow_redirects=False
+    )
+
+
+def test_pages_require_sign_in(fresh):
+    c, app = fresh
+    c.cookies.clear()
     for path in ("/", "/wizard", "/targets", "/settings", "/campaigns"):
-        assert c.get(path, auth=None).status_code == 401, path
-        assert c.get(path, auth=("admin", "nope")).status_code == 401, path
+        r = c.get(path, follow_redirects=False)
+        assert r.status_code == 303, path
+        assert r.headers["location"].startswith("/login"), path
+        # Basic credentials don't open the UI; it uses the sign-in page.
+        assert c.get(path, auth=AUTH, follow_redirects=False).status_code == 303, path
+    assert c.get("/targets", follow_redirects=False).headers["location"] == "/login?next=/targets"
+    r = c.get("/partials/status", headers={"HX-Request": "true"}, follow_redirects=False)
+    assert r.status_code == 401 and r.headers["HX-Redirect"].startswith("/login")
+    r = c.post("/start", follow_redirects=False)
+    assert r.headers["location"] == "/login" and app.state.db.get_settings()["paused"]
+    # Public endpoints stay public.
+    assert c.get("/healthz").status_code == 200
+    assert c.get("/login").status_code == 200
 
 
 def test_fresh_install_lands_on_dashboard(fresh):

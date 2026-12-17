@@ -68,7 +68,7 @@ there.
 
 ### 3. Define scope and add the target
 
-Browse to `http://192.168.56.2:8000` and log in as `admin`. You land on the Dashboard, whose
+Browse to `http://192.168.56.2:8000` and sign in as `admin`. You land on the Dashboard, whose
 **Get started** card lists what's left. Follow it, or press **Guided setup** for the same steps
 as a wizard (every step can be skipped and revisited).
 

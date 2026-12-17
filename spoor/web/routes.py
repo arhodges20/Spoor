@@ -6,12 +6,13 @@ for running preflight without a full page reload. Every route requires admin aut
 
 from __future__ import annotations
 
+import logging
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
@@ -21,10 +22,19 @@ from ..library import CHANNELS, PHASES
 from ..preflight import fix_script, run_preflight
 from ..scope import ScopeError, check_host, parse_allowlist
 from .api import status_payload
-from .auth import require_admin
+from .auth import check_same_origin, credentials_ok
 from .onboarding import SetupState, setup_state
+from .session import (
+    clear_session,
+    current_session,
+    require_session,
+    safe_next,
+    set_session_cookie,
+)
 
-router = APIRouter(dependencies=[Depends(require_admin)], include_in_schema=False)
+# Every UI page needs a signed-in session; /login and /logout are the only public pages.
+router = APIRouter(dependencies=[Depends(require_session)], include_in_schema=False)
+public = APIRouter(include_in_schema=False)
 templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
 
 DIFFICULTY = {1: "Easy (loud)", 2: "Medium", 3: "Hard (quiet)"}
@@ -79,13 +89,16 @@ templates.env.globals.update(
 )
 
 
-def render(request: Request, name: str, **ctx) -> HTMLResponse:
+log = logging.getLogger(__name__)
+
+
+def render(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLResponse:
     ctx.setdefault("ok", request.query_params.get("ok"))
     ctx.setdefault("err", request.query_params.get("err"))
     ctx["settings"] = ctx.get("settings") or request.app.state.db.get_settings()
     ctx["now"] = request.app.state.clock()
     ctx["eta"] = lambda ts: fmt_eta(ts, ctx["now"])
-    return templates.TemplateResponse(request, name, ctx)
+    return templates.TemplateResponse(request, name, ctx, status_code=status_code)
 
 
 def redirect(path: str, **params) -> RedirectResponse:
@@ -102,6 +115,57 @@ def setup(request: Request) -> SetupState:
     """Get-started checklist and the reason (if any) no campaign can run yet."""
     s = state(request)
     return setup_state(s.db, s.scheduler, s.db.get_settings())
+
+
+# ---------------------------------------------------------------------- sign in / out
+@public.get("/login", response_class=HTMLResponse)
+def login_page(request: Request, next: str = "/"):  # noqa: A002 - the query parameter's name
+    if current_session(request):
+        return redirect(safe_next(next))
+    return render(request, "login.html", next=safe_next(next), username="", login_error=None)
+
+
+@public.post("/login")
+def login_submit(
+    request: Request,
+    username: str = Form(""),
+    password: str = Form(""),
+    next: str = Form("/"),  # noqa: A002 - the form field's name
+):
+    check_same_origin(request)  # no logging in from another site's form (login CSRF)
+    s = state(request)
+    now = s.clock()
+    ip = request.client.host if request.client else "unknown"
+    target = safe_next(next)
+
+    def again(status_code: int, message: str) -> HTMLResponse:
+        return render(
+            request,
+            "login.html",
+            status_code=status_code,
+            next=target,
+            username=username,
+            login_error=message,
+        )
+
+    if s.sessions.rate_limited(ip, now):
+        return again(429, "Too many failed sign-ins. Wait a minute, then try again.")
+    if not credentials_ok(request, username, password):
+        s.sessions.record_failure(ip, now)
+        log.warning("failed sign-in from %s", ip)  # never the username or password
+        return again(401, "Wrong username or password.")
+    s.sessions.clear_failures(ip)
+    response = RedirectResponse(target, status_code=303)
+    set_session_cookie(request, response, username)
+    return response
+
+
+@public.post("/logout")
+def logout(request: Request):
+    check_same_origin(request)
+    response = redirect("/login", ok="Signed out.")
+    clear_session(request, response)
+    return response
 
 
 # ---------------------------------------------------------------------- dashboard

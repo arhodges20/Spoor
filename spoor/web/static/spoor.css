@@ -849,3 +849,13 @@ details:not([open]) > summary.card-head { border-bottom: 0; }
 /* Wizard / login: the centred lockup */
 .wizard-top { margin-bottom: var(--s-4); }
 .wizard-logo { display: flex; justify-content: center; margin-bottom: var(--s-8); }
+
+/* Sign-in page */
+.login-card { width: 100%; max-width: 400px; }
+.login-card .card-body { padding: var(--s-8); }
+.login-card h1 { font-size: var(--fs-xl); margin-bottom: var(--s-1); }
+.login-card .lead { color: var(--text-muted); margin-bottom: var(--s-6); }
+.login-page .wizard-top { max-width: 400px; }
+.signout { margin: var(--s-2) 0 0; }
+.signout .btn { justify-content: flex-start; color: var(--text-muted); }
+.signout .btn:hover { color: var(--text); }

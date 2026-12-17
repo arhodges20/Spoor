@@ -74,9 +74,9 @@ On the Windows target, in an elevated PowerShell:
 .\scripts\Enable-SpoorTarget.ps1 -SpoorHost <docker-host-ip> -CreateUser spoor-svc -EnableLogging
 ```
 
-Browse to `http://<docker-host>:8000` and log in as `admin`. The Dashboard's **Get started**
-card walks you through scope, a target and preflight (or open **Guided setup** for a step-by-step
-wizard). Then press **Run campaign now**.
+Browse to `http://<docker-host>:8000` and sign in as `admin` with your
+`SPOOR_ADMIN_PASSWORD`. The Dashboard's **Get started** card walks you through scope, a target
+and preflight (or open **Guided setup** for a step-by-step wizard). Then press **Run campaign now**.
 
 The full walkthrough, including what to hunt for and how to verify cleanup, is in
 **[docs/FIRST_RUN.md](docs/FIRST_RUN.md)**.

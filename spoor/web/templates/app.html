@@ -18,6 +18,9 @@
     </nav>
     <div class="sidebar-foot">
       {% include "_run_state.html" %}
+      <form method="post" action="/logout" class="signout">
+        <button type="submit" class="btn btn-ghost btn-sm btn-block">{{ ui.icon("log-out") }} Sign out</button>
+      </form>
       <div class="sidebar-meta">
         <span>v{{ version }}</span>
         <button type="button" class="btn btn-ghost btn-icon btn-sm theme-toggle" data-theme-toggle aria-label="Toggle theme">{{ ui.icon("moon", "i-moon") }}{{ ui.icon("sun", "i-sun") }}</button>

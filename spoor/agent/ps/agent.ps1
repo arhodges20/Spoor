@@ -578,10 +578,10 @@ function Invoke-SpoorSelfUninstall([string] $Why) {
     $src = Join-Path $SpoorRoot 'Uninstall-SpoorAgent.ps1'
     $copy = Join-Path $env:SystemRoot 'Temp\Uninstall-SpoorAgent.ps1'
     Copy-Item $src $copy -Force
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument (
+    $taskAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument (
         "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$copy`" -Quiet")
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-    Register-ScheduledTask -TaskName 'Spoor Agent Uninstall' -TaskPath '\' -Action $action `
+    Register-ScheduledTask -TaskName 'Spoor Agent Uninstall' -TaskPath '\' -Action $taskAction `
         -Principal $principal -Description 'Removes the Spoor agent (known Spoor infrastructure).' -Force | Out-Null
     Start-ScheduledTask -TaskName 'Spoor Agent Uninstall' -TaskPath '\'
 }

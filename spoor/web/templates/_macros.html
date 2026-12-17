@@ -81,6 +81,12 @@
 <span class="badge {{ TONE.get(status, '') }} {% if status in ('running', 'dispatched') %}live{% endif %} {{ extra }}">{{ label or STATUS_LABEL.get(status, status) }}</span>
 {%- endmacro %}
 
+{% macro preflight_badge(target, state) -%}
+{% if state and state.stale %}{{ badge("warn", "Stale") }}
+{% elif state and state.agent and state.agent.checkin_at is none %}{{ badge("unknown", "Enrolled") }}
+{% else %}{{ badge(target.preflight_status) }}{% endif %}
+{%- endmacro %}
+
 {% macro tip(text) -%}
 <span class="tip" tabindex="0" role="note" aria-label="{{ text }}" data-tip="{{ text }}">{{ icon("help") }}</span>
 {%- endmacro %}

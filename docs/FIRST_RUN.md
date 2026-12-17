@@ -93,13 +93,23 @@ and the local account `spoor-agent` (a lab admin, denied interactive and RDP log
 password lives only in Task Scheduler). These are **known Spoor infrastructure**, not campaign
 activity; see [TARGET_SETUP.md](TARGET_SETUP.md#known-spoor-infrastructure).
 
-Back in Spoor, the page switches from **Waiting for check-in…** to **Agent connected** within
-about 20 seconds, and the target's preflight fills in from the agent's first check-in (reach,
-clock, elevation, logging posture, Defender, and whether it reached the sink). **⚠ is OK** (for
-example "Sysmon not installed"), but each ⚠ is telemetry you won't have.
+**Agent enrolled** means the server accepted the single-use token. Installation is still
+unconfirmed. **Agent connected** means Spoor received a first authenticated report and
+contact is recent. It does not verify Windows task registration. A stale agent cannot count
+as ready even if the last saved preflight passed.
 
-Still waiting after a minute? The target can't reach Spoor on TCP 8000; see
-[Troubleshooting](#troubleshooting).
+#### If setup stops after enrollment
+
+Keep the lab paused. Record the error ID and installer line number. Do not share the install
+command, token, or agent configuration. A failed setup can leave files and a machine-protected
+secret in `%ProgramData%\Spoor`. The token stays consumed. A remote uninstall request
+cannot clean up a machine that never contacts the server again.
+
+For a disposable VM, restore a known clean snapshot. Otherwise review the local artifacts
+listed in [Uninstall the agent](#13-uninstall-the-agent) against the pre-install state.
+Preserve any pre-existing accounts and files. Check for pending cleanup before retiring
+a stale target record. Removing the server record revokes that identity but does not
+remove local files. Verify both sides separately.
 
 ### 5. Choose first-test settings
 

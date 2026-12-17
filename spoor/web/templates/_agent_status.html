@@ -1,20 +1,27 @@
 {% import "_macros.html" as ui %}
-{#- Live enrollment / connection status for one agent-mode target (polled while waiting). -#}
+{#- Live enrollment / connection status for one agent-mode target (polled while open). -#}
 <div id="agent-status-{{ target.id }}" class="agent-status"
-     {% if not agent or uninstalling %}hx-get="/targets/{{ target.id }}/agent/status" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}
+     {% if agent or pending %}hx-get="/targets/{{ target.id }}/agent/status" hx-trigger="every {{ 15 if agent and agent.checkin_at is not none and not uninstalling else 3 }}s" hx-swap="outerHTML"{% endif %}
      aria-live="polite">
   {% if uninstalling %}
     <div class="callout info waiting">{{ ui.spinner() }}<div><strong>Uninstalling…</strong>
       {% if cleanups_left %}{{ cleanups_left }} cleanup step(s) left to run first, then the agent
       {% else %}At its next check-in the agent {% endif %}removes its scheduled task, files and account.
-      <span class="small muted">Last check-in {{ agent.last_seen|ts }} UTC.</span></div></div>
+      <span class="small muted">Last contact {{ agent.last_seen|ts }} UTC.</span></div></div>
   {% elif agent %}
-    <div class="callout {{ 'warning' if stale else 'success' }}">{{ ui.icon("alert" if stale else "check-circle") }}
-      <div><strong>{{ 'Agent is stale' if stale else 'Agent connected' }}</strong>:
-        {{ agent.hostname or target.host }} ({{ agent.ip }}), runs as <code>{{ agent.run_as }}</code>.
-        Last check-in {{ agent.last_seen|ts }} UTC.
+    {% set waiting = agent.checkin_at is none %}
+    {% set tone = 'warning' if stale else 'info' if waiting else 'success' %}
+    <div class="callout {{ tone }}">{{ ui.icon("alert" if stale else "info" if waiting else "check-circle") }}
+      <div><strong>{{ 'Agent is stale' if stale else 'Agent enrolled' if waiting else 'Agent connected' }}</strong>:
+        {{ agent.hostname or target.host }} ({{ agent.ip }}).
+        {% if waiting %}
+          Enrolled {{ agent.enrolled_at|ts }} UTC. No first check-in received. Installation is unconfirmed.
+          <br><span class="small">The enrollment token has been used. If setup failed, review the installer error and any files left on the target.</span>
+        {% else %}
+          Runs as <code>{{ agent.run_as }}</code>. Last contact {{ agent.last_seen|ts }} UTC.
+        {% endif %}
         {% if not agent.source_verified %}<br><span class="small">Source IP not verifiable (NAT via {{ agent.source_ip }}); Spoor trusted the address the agent reported.</span>{% endif %}
-        {% if stale %}<br><span class="small">It missed several check-ins. Is the VM on, and can it reach Spoor?</span>{% endif %}
+        {% if stale and not waiting %}<br><span class="small">It missed several check-ins. Is the VM on, and can it reach Spoor?</span>{% endif %}
       </div>
     </div>
   {% elif removed %}

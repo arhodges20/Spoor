@@ -194,6 +194,7 @@ class Scheduler:
         return (
             agent is not None
             and agent.status == "active"
+            and agent.checkin_at is not None
             and not agent.ip_problem
             and not agent.is_stale(
                 self.clock(), settings["agent_poll_max"], settings["agent_stale_polls"]

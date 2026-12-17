@@ -206,7 +206,7 @@ def dashboard_context(request: Request) -> dict:
     total = db.query_one("SELECT COUNT(*) AS n FROM campaigns") or {"n": 0}
     stats = {
         "targets_total": len(targets),
-        "targets_ok": sum(1 for t in targets if t.preflight_status in ("pass", "warn")),
+        "targets_ok": len(state(request).scheduler.eligible_targets(db.get_settings())),
         "campaign_total": total["n"],
         "running": len(status["running"]),
     }
@@ -304,6 +304,7 @@ def wizard(request: Request, step: int = 1, target: int | None = None):
         steps=WIZARD_STEPS,
         targets=targets,
         target=chosen,
+        agents=agent_states(request, targets),
         advertise_host=s.config.advertise_host,
         setup=setup(request),
     )
@@ -589,7 +590,12 @@ def target_preflight(request: Request, target_id: int, network_only: bool = Fals
         agent = s.db.current_agent(t.id)
         if agent is not None:
             save_agent_report(s.db, t.id, agent, now, s.spoor_side)
-        return render(request, "_preflight.html", target=s.db.get_target(target_id))
+        return render(
+            request,
+            "_preflight.html",
+            target=s.db.get_target(target_id),
+            agents=agent_states(request, [t]),
+        )
     settings = s.db.get_settings()
     report = run_preflight(
         host=t.host,

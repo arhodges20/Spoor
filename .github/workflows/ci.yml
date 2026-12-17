@@ -56,6 +56,14 @@ jobs:
           $c.Output.Verbosity = 'Detailed'
           Invoke-Pester -Configuration $c
 
+  agent-scope-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check variable scoping in Windows PowerShell 5.1
+        shell: powershell
+        run: ./tests/agent/ScopeCollision.ps1
+
   image:
     needs: [test, agent]
     if: startsWith(github.ref, 'refs/tags/v')

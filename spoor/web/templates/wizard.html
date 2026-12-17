@@ -53,7 +53,7 @@
         <span class="label">Your targets</span>
         <ul class="target-pick">
           {% for t in targets %}
-          <li><span class="target-name"><strong>{{ t.name }}</strong><span class="sub">{{ t.host }} · {{ 'agent' if t.is_agent else t.account }}</span></span>{{ ui.badge(t.preflight_status) }}</li>
+          <li><span class="target-name"><strong>{{ t.name }}</strong><span class="sub">{{ t.host }} · {{ 'agent' if t.is_agent else t.account }}</span></span>{{ ui.preflight_badge(t, agents.get(t.id)) }}</li>
           {% endfor %}
         </ul>
       </div>
@@ -128,7 +128,7 @@
       {% endif %}
       <dl class="summary-list">
         <dt>Scope</dt><dd class="mono">{{ settings.scope_cidrs|join(', ') or '—' }}</dd>
-        <dt>Target</dt><dd>{% if target %}{{ target.name }} <span class="mono faint">{{ target.host }}</span> {{ ui.badge(target.preflight_status) }}{% else %}—{% endif %}</dd>
+        <dt>Target</dt><dd>{% if target %}{{ target.name }} <span class="mono faint">{{ target.host }}</span> {{ ui.preflight_badge(target, agents.get(target.id)) }}{% else %}—{% endif %}</dd>
         <dt>Persona</dt><dd>{{ settings.profile }}</dd>
         <dt>Difficulty</dt><dd>{{ DIFFICULTY.get(settings.difficulty, settings.difficulty) }}</dd>
         <dt>System changes</dt><dd>{{ 'Allowed' if settings.allow_system_changes else 'Off' }}</dd>

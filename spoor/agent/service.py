@@ -222,6 +222,15 @@ def agent_report(
               f"verified ({agent.ip})" if agent.source_verified
               else f"source IP not verifiable (NAT via {agent.source_ip})"),
     ]  # fmt: skip
+    if agent.checkin_at is None:
+        message = "Enrolled, awaiting the first check-in. Installation is unconfirmed."
+        if stale:
+            message = f"No first check-in. Last contact was {ago} s ago."
+        checks[0] = Check("agent_reach", "First check-in", UNKNOWN, message)
+        checks.append(Check("posture", "Logging posture", INFO, "reported at the first check-in"))
+        return Report(
+            mode="agent", status=UNKNOWN, checks=checks, verdict=Verdict(UNKNOWN, "", message)
+        )
     verdicts: list[Verdict] = []
     if agent.ip_problem:
         checks.append(

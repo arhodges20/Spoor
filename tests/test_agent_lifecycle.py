@@ -37,6 +37,7 @@ def statuses(db, cid, cleanup):
 def test_uninstall_runs_pending_cleanup_first_then_removes_the_agent(admin, lab_app, clock):
     db = lab_app.state.db
     tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
     cid = persistence_campaign(lab_app, tid, linger_min=120)
     first = run_first_attack(lab_app, clock, agent, cid)
 
@@ -68,6 +69,7 @@ def test_uninstall_runs_pending_cleanup_first_then_removes_the_agent(admin, lab_
 def test_uninstall_while_paused_still_runs_cleanup(admin, lab_app, clock):
     db = lab_app.state.db
     tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
     cid = persistence_campaign(lab_app, tid, linger_min=120)
     run_first_attack(lab_app, clock, agent, cid)
     db.update_settings(paused=True)
@@ -79,6 +81,7 @@ def test_uninstall_while_paused_still_runs_cleanup(admin, lab_app, clock):
 
 def test_uninstall_waits_for_a_cleanup_still_out_on_the_agent(admin, lab_app, clock):
     tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
     cid = persistence_campaign(lab_app, tid, linger_min=120)
     run_first_attack(lab_app, clock, agent, cid)
     admin.post(f"/targets/{tid}/agent/uninstall")
@@ -95,6 +98,7 @@ def test_uninstall_waits_for_a_cleanup_still_out_on_the_agent(admin, lab_app, cl
 def test_uninstall_of_an_agent_outside_scope_records_the_skipped_cleanup(admin, lab_app, clock):
     db = lab_app.state.db
     tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
     cid = persistence_campaign(lab_app, tid, linger_min=120)
     run_first_attack(lab_app, clock, agent, cid)
     agent.checkin(ip="192.168.56.200")  # moved: Spoor won't run commands there any more
@@ -132,6 +136,7 @@ def test_cleanup_waits_for_an_offline_agent_however_long_it_takes(admin, lab_app
     db = lab_app.state.db
     sched = lab_app.state.scheduler
     tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
     cid = persistence_campaign(lab_app, tid, linger_min=1)
     run_first_attack(lab_app, clock, agent, cid)
     clock.advance(6 * 3600)  # the VM is off for six hours
@@ -146,6 +151,7 @@ def test_a_lost_cleanup_is_handed_out_again(admin, lab_app, clock):
     db = lab_app.state.db
     sched = lab_app.state.scheduler
     tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
     cid = persistence_campaign(lab_app, tid, linger_min=1)
     run_first_attack(lab_app, clock, agent, cid)
     clock.advance(3600)
@@ -164,6 +170,7 @@ def test_kill_switch_while_offline_cleans_up_when_the_agent_returns(admin, lab_a
     db = lab_app.state.db
     sched = lab_app.state.scheduler
     tid, agent = enrolled_agent(lab_app, admin, clock)
+    agent.checkin()
     cid = persistence_campaign(lab_app, tid, linger_min=120)
     run_first_attack(lab_app, clock, agent, cid)
     sched.kill_switch()  # paused now, and the agent happens to be offline

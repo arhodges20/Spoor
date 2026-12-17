@@ -78,6 +78,7 @@ if ($problem -or $r.Status -ne 200) {
     Fail "Enrollment failed (HTTP $($r.Status)$(if ($problem) { ", $problem" }))."
 }
 
+try {
 # 3. Config. The secret is DPAPI-protected for this machine; the folder ACL limits who can read it.
 Add-Type -AssemblyName System.Security
 $protected = [Security.Cryptography.ProtectedData]::Protect(
@@ -96,7 +97,7 @@ $protected = [Security.Cryptography.ProtectedData]::Protect(
 $reply = $null
 
 # 4. The account the agent runs as, and its scheduled task.
-$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument (
+$taskAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument (
     "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Root\agent.ps1`"")
 # At startup, and every 5 minutes as a watchdog: Task Scheduler's restart-on-failure only covers
 # a task that fails to *start*, so if the agent ever exits, the next tick brings it back.
@@ -112,7 +113,7 @@ $description = 'Spoor agent: polls Spoor for lab simulation steps. Known Spoor i
 
 if ($RunAs -eq 'SYSTEM') {
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-    Register-ScheduledTask -TaskName $TaskName -TaskPath '\' -Action $action -Trigger $trigger `
+    Register-ScheduledTask -TaskName $TaskName -TaskPath '\' -Action $taskAction -Trigger $trigger `
         -Settings $settings -Principal $principal -Description $description -Force | Out-Null
 } else {
     $chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!#%+-=?@'
@@ -133,13 +134,19 @@ if ($RunAs -eq 'SYSTEM') {
     }
     Set-SpoorLogonDeny -Sid $user.SID.Value -Present $true
     # The password goes to Task Scheduler's credential store and nowhere else.
-    Register-ScheduledTask -TaskName $TaskName -TaskPath '\' -Action $action -Trigger $trigger `
+    Register-ScheduledTask -TaskName $TaskName -TaskPath '\' -Action $taskAction -Trigger $trigger `
         -Settings $settings -User "$env:COMPUTERNAME\$AccountName" -Password $password `
         -RunLevel Highest -Description $description -Force | Out-Null
     $password = $null; $secure = $null
 }
 
 Start-ScheduledTask -TaskName $TaskName -TaskPath '\'
+} catch {
+    Write-Host '[!] Enrollment succeeded, but installation did not complete.' -ForegroundColor Red
+    Write-Host '    The token is consumed. Review the error, then create a new install command in Spoor.'
+    Write-Host "    Check for partial files and tasks under $Root and in Task Scheduler."
+    throw
+}
 Say "[+] Spoor agent installed and enrolled (runs as $RunAs)."
 Say "    It checks in every few seconds; Spoor will show it as connected shortly."
 Say "    Remove it with: & '$Root\Uninstall-SpoorAgent.ps1'"

@@ -1,42 +1,67 @@
-{% extends "base.html" %}
+{% extends "app.html" %}
+{% import "_macros.html" as ui %}
+{% set active_nav = "dashboard" %}
 {% block title %}Dashboard{% endblock %}
+{% block crumbs %}<span>Dashboard</span>{% endblock %}
+{% block heading %}Dashboard{% endblock %}
+{% block actions %}
+  {% if settings.paused %}
+  <form method="post" action="/start"><button type="submit" class="btn btn-primary">{{ ui.spinner() }}<span class="btn-icon-default">{{ ui.icon("play") }}</span> Start continuous mode</button></form>
+  {% else %}
+  <form method="post" action="/pause"><button type="submit" class="btn btn-secondary">{{ ui.spinner() }}<span class="btn-icon-default">{{ ui.icon("pause") }}</span> Pause</button></form>
+  {% endif %}
+{% endblock %}
 {% block content %}
-<h1>Dashboard</h1>
-{% include "_status.html" %}
+<div class="stack">
+  {% include "_status.html" %}
 
-<div class="grid">
-  <article>
-    <h3>Run campaign now</h3>
-    <form method="post" action="/run">
-      <label>Seed <small>(optional: reuse one to replay a campaign)</small>
-        <input type="number" name="seed" min="0" placeholder="random">
-      </label>
-      {% if targets|length > 1 %}
-      <label>Target
-        <select name="target_id">
-          <option value="">Random eligible target</option>
-          {% for t in targets %}<option value="{{ t.id }}">{{ t.name }} ({{ t.host }})</option>{% endfor %}
-        </select>
-      </label>
-      {% endif %}
-      <button type="submit">Run campaign now</button>
-    </form>
-  </article>
-  <article>
-    <h3>Controls</h3>
-    {% if status.paused %}
-      <form method="post" action="/start"><button type="submit" class="big">▶ Start continuous mode</button></form>
-    {% else %}
-      <form method="post" action="/pause"><button type="submit" class="secondary">⏸ Pause</button></form>
-    {% endif %}
-    <form method="post" action="/kill"
-          onsubmit="return confirm('Kill switch: pause, abort every pending attack step and run cleanup now?');">
-      <button type="submit" class="kill">■ Kill switch</button>
-    </form>
-    <small class="muted">Kill = pause + abort pending attack/noise steps + run cleanup immediately.</small>
-  </article>
+  <div class="grid-dash">
+    <section class="card" aria-labelledby="run-now">
+      <div class="card-head">
+        <div><h2 id="run-now">{{ ui.icon("zap") }} Run campaign now</h2>
+          <div class="card-sub">One campaign, starting within seconds. Works while paused.</div></div>
+      </div>
+      <form method="post" action="/run" class="card-body">
+        <div class="{{ 'form-grid' if targets|length > 1 else '' }}">
+          <div class="field">
+            <label class="label" for="seed">Seed <span class="opt">(optional)</span> {{ ui.tip("Reuse a seed with the same settings to replay a campaign exactly.") }}</label>
+            <input class="input mono" type="number" id="seed" name="seed" min="0" placeholder="random" inputmode="numeric">
+          </div>
+          {% if targets|length > 1 %}
+          <div class="field">
+            <label class="label" for="target_id">Target</label>
+            <select class="select" id="target_id" name="target_id">
+              <option value="">Random eligible target</option>
+              {% for t in targets %}<option value="{{ t.id }}">{{ t.name }} ({{ t.host }})</option>{% endfor %}
+            </select>
+          </div>
+          {% endif %}
+        </div>
+        <div class="form-actions" style="margin-top: var(--s-4)">
+          <button type="submit" class="btn btn-primary">{{ ui.spinner() }}<span class="btn-icon-default">{{ ui.icon("zap") }}</span> Run campaign now</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="card danger-zone" aria-labelledby="danger">
+      <div class="card-head"><h2 id="danger">{{ ui.icon("kill") }} Danger zone</h2></div>
+      <div class="card-body stack-sm">
+        <p class="small muted">The kill switch pauses Spoor, aborts every pending attack and noise step, and runs
+          all pending cleanup <strong>immediately</strong> instead of after the linger time.</p>
+        <form method="post" action="/kill" data-confirm="Spoor will pause, abort every pending attack and noise step, and run cleanup on all targets now."
+              data-confirm-title="Activate the kill switch?" data-confirm-ok="Kill everything" data-confirm-variant="danger">
+          <button type="submit" class="btn btn-danger">{{ ui.spinner() }}<span class="btn-icon-default">{{ ui.icon("kill") }}</span> Kill switch</button>
+        </form>
+      </div>
+    </section>
+  </div>
+
+  <section class="card" aria-labelledby="recent">
+    <div class="card-head">
+      <h2 id="recent">{{ ui.icon("layers") }} Recent campaigns</h2>
+      <a class="btn btn-ghost btn-sm" href="/campaigns">View all {{ ui.icon("arrow-right") }}</a>
+    </div>
+    {% include "_campaign_table.html" %}
+  </section>
 </div>
-
-<h3>Recent campaigns</h3>
-{% include "_campaign_table.html" %}
 {% endblock %}

@@ -1,0 +1,5 @@
+<div id="run-state" class="run-state {{ 'paused' if settings.paused else 'running' }}" {% if oob %}hx-swap-oob="true"{% endif %}>
+  <span class="dot" aria-hidden="true"></span>
+  <span>{{ 'Paused' if settings.paused else 'Running' }}</span>
+  <span class="sub">{{ 'manual only' if settings.paused else 'continuous' }}</span>
+</div>

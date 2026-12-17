@@ -1,48 +1,125 @@
-{% extends "base.html" %}
+{% extends "app.html" %}
+{% import "_macros.html" as ui %}
+{% set active_nav = "settings" %}
 {% block title %}Settings{% endblock %}
+{% block crumbs %}<span>Settings</span>{% endblock %}
+{% block heading %}Settings{% endblock %}
 {% block content %}
-<h1>Settings</h1>
-<form method="post" action="/settings">
-  <article>
-    <h3>Scope</h3>
-    <label>Allowed CIDRs <small>(one per line; must be private ranges)</small>
-      <textarea name="scope_cidrs" rows="3" required>{{ settings.scope_cidrs|join('\n') }}</textarea>
-    </label>
-  </article>
-  <article>
-    <h3>Campaigns</h3>
-    {% include "_campaign_settings.html" %}
-  </article>
-  <article>
-    <h3>Continuous mode</h3>
-    <div class="grid">
-      <label>Frequency (min, randomised ±50%)
-        <input type="number" name="frequency_min" min="5" max="10080" value="{{ settings.frequency_min }}"></label>
-      <label>Active from (hour)
-        <input type="number" name="active_start" min="0" max="23" value="{{ settings.active_start }}"></label>
-      <label>Active until (hour)
-        <input type="number" name="active_end" min="0" max="23" value="{{ settings.active_end }}"></label>
+<form method="post" action="/settings" class="card" data-dirty-track id="settings-form">
+  <div class="card-body" style="padding: var(--s-8)">
+
+  <section class="settings-section" id="schedule" aria-labelledby="sec-schedule">
+    <div>
+      <h2 class="sec-title" id="sec-schedule">{{ ui.icon("calendar") }} Schedule</h2>
+      <p class="sec-desc">When continuous mode is running, Spoor starts a campaign roughly every N minutes
+        (randomised ±50%) inside the active hours. Single campaigns from the dashboard ignore this.</p>
     </div>
-    <small class="muted">Hours use the container's local time (set <code>TZ</code> in .env). Same start and end = always active.</small>
-  </article>
-  <article>
-    <h3>Answer key → syslog <small>(off by default to avoid spoilers)</small></h3>
-    <label><input type="checkbox" role="switch" name="syslog_enabled" {% if settings.syslog_enabled %}checked{% endif %}> Forward answer keys (RFC 5424)</label>
-    <div class="grid">
-      <label>Host <input name="syslog_host" value="{{ settings.syslog_host }}" placeholder="192.168.56.5"></label>
-      <label>Port <input type="number" name="syslog_port" value="{{ settings.syslog_port }}"></label>
-      <label>Protocol
-        <select name="syslog_protocol">
-          {% for p in ['udp', 'tcp'] %}<option {% if settings.syslog_protocol == p %}selected{% endif %}>{{ p }}</option>{% endfor %}
-        </select></label>
-      <label>Send
-        <select name="syslog_when">
-          <option value="reveal" {% if settings.syslog_when == 'reveal' %}selected{% endif %}>after reveal</option>
-          <option value="complete" {% if settings.syslog_when == 'complete' %}selected{% endif %}>on completion</option>
-        </select></label>
+    <div class="stack">
+      <div class="form-grid-3">
+        <div class="field">
+          <label class="label" for="frequency_min">Frequency <span class="opt">(minutes)</span></label>
+          <input class="input mono" type="number" id="frequency_min" name="frequency_min" min="5" max="10080" value="{{ settings.frequency_min }}">
+        </div>
+        <div class="field">
+          <label class="label" for="active_start">Active from <span class="opt">(hour)</span></label>
+          <input class="input mono" type="number" id="active_start" name="active_start" min="0" max="23" value="{{ settings.active_start }}">
+        </div>
+        <div class="field">
+          <label class="label" for="active_end">Active until <span class="opt">(hour)</span></label>
+          <input class="input mono" type="number" id="active_end" name="active_end" min="0" max="23" value="{{ settings.active_end }}">
+        </div>
+      </div>
+      <p class="hint">Hours use the container's local time (set <code>TZ</code> in <code>.env</code>). The same start and end hour means always active.</p>
     </div>
-    <small class="muted">Send to a separate index/destination from your hunting data, or you'll spoil the exercise.</small>
-  </article>
-  <button type="submit">Save settings</button>
+  </section>
+
+  <section class="settings-section" id="content" aria-labelledby="sec-content">
+    <div>
+      <h2 class="sec-title" id="sec-content">{{ ui.icon("layers") }} Campaign content</h2>
+      <p class="sec-desc">What a campaign may contain: which kill-chain phases, how it executes, how loud it is,
+        and how much harmless activity hides it.</p>
+    </div>
+    <div class="stack">
+      {{ ui.tactics_field(settings) }}
+      {{ ui.channels_field(settings) }}
+      {{ ui.difficulty_field(settings) }}
+      {{ ui.noise_field(settings) }}
+      <div class="form-grid">
+        {{ ui.persona_field(settings) }}
+        {{ ui.linger_field(settings) }}
+      </div>
+    </div>
+  </section>
+
+  <section class="settings-section" id="safety" aria-labelledby="sec-safety">
+    <div>
+      <h2 class="sec-title" id="sec-safety">{{ ui.icon("shield") }} Safety</h2>
+      <p class="sec-desc">Spoor only touches private addresses inside this allowlist. It is checked when a target
+        is added and again before every step.</p>
+    </div>
+    <div class="stack">
+      <div class="field">
+        <label class="label" for="scope_cidrs">Allowed CIDRs <span class="opt">(one per line)</span></label>
+        <textarea class="textarea mono" id="scope_cidrs" name="scope_cidrs" rows="3" required placeholder="192.168.56.0/24" spellcheck="false">{{ settings.scope_cidrs|join('\n') }}</textarea>
+        <span class="hint">RFC 1918, link-local or ULA ranges only. Public addresses are refused even if listed.</span>
+      </div>
+      {{ ui.system_changes_field(settings) }}
+    </div>
+  </section>
+
+  <section class="settings-section" id="integrations" aria-labelledby="sec-int">
+    <div>
+      <h2 class="sec-title" id="sec-int">{{ ui.icon("plug") }} Integrations</h2>
+      <p class="sec-desc">Forward each answer key to your SIEM as RFC 5424 syslog. Off by default so the answers
+        don't spoil the hunt.</p>
+    </div>
+    <div class="stack">
+      <label class="switch">
+        <input type="checkbox" name="syslog_enabled" {% if settings.syslog_enabled %}checked{% endif %} data-reveals="syslog-fields">
+        <span class="track"></span>
+        <span class="switch-text"><span class="switch-title">Forward answer keys to syslog</span>
+          <span class="hint">One message per step, plus a campaign summary.</span></span>
+      </label>
+      <div id="syslog-fields" class="stack" {% if not settings.syslog_enabled %}hidden{% endif %}>
+        <div class="form-grid">
+          <div class="field">
+            <label class="label" for="syslog_host">Host</label>
+            <input class="input mono" id="syslog_host" name="syslog_host" value="{{ settings.syslog_host }}" placeholder="192.168.56.5" spellcheck="false">
+          </div>
+          <div class="field">
+            <label class="label" for="syslog_port">Port</label>
+            <input class="input mono" type="number" id="syslog_port" name="syslog_port" value="{{ settings.syslog_port }}">
+          </div>
+          <div class="field">
+            <label class="label" for="syslog_protocol">Protocol</label>
+            <select class="select" id="syslog_protocol" name="syslog_protocol">
+              {% for p in ['udp', 'tcp'] %}<option value="{{ p }}" {% if settings.syslog_protocol == p %}selected{% endif %}>{{ p|upper }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label class="label" for="syslog_when">Send</label>
+            <select class="select" id="syslog_when" name="syslog_when">
+              <option value="reveal" {% if settings.syslog_when == 'reveal' %}selected{% endif %}>After reveal</option>
+              <option value="complete" {% if settings.syslog_when == 'complete' %}selected{% endif %}>On completion</option>
+            </select>
+          </div>
+        </div>
+        <div class="callout info">{{ ui.icon("info") }}
+          <div>Send to a separate index or destination from your hunting data, or you'll spoil the exercise.</div></div>
+      </div>
+    </div>
+  </section>
+  </div>
+  <div class="card-foot form-actions">
+    <button type="submit" class="btn btn-primary">{{ ui.spinner() }}Save settings</button>
+  </div>
+
+  <div class="savebar" data-savebar aria-hidden="true" role="region" aria-label="Unsaved changes">
+    <span class="small"><span class="dot"></span>You have unsaved changes</span>
+    <div class="row">
+      <button type="button" class="btn btn-ghost btn-sm" data-discard tabindex="-1">Discard</button>
+      <button type="submit" class="btn btn-primary btn-sm" tabindex="-1">{{ ui.spinner() }}Save changes</button>
+    </div>
+  </div>
 </form>
 {% endblock %}

@@ -1,6 +1,40 @@
-{% extends "base.html" %}
+{% extends "app.html" %}
+{% import "_macros.html" as ui %}
+{% set active_nav = "campaigns" %}
 {% block title %}Campaigns{% endblock %}
+{% block crumbs %}<span>Campaigns</span>{% endblock %}
+{% block heading %}Campaigns{% endblock %}
+{% block actions %}
+  <a class="btn btn-secondary" href="/">{{ ui.icon("zap") }} Run campaign</a>
+{% endblock %}
 {% block content %}
-<h1>Campaigns</h1>
-{% include "_campaign_table.html" %}
+<section class="card" data-filter-table>
+  {% if campaigns %}
+  <div class="filterbar" role="search" aria-label="Filter campaigns">
+    <div class="field">
+      <label class="label" for="f-status">Status</label>
+      <select class="select" id="f-status" data-filter="status">
+        <option value="">All statuses</option>
+        {% for s in campaigns|map(attribute="status")|unique|sort %}<option value="{{ s }}">{{ s }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label class="label" for="f-target">Target</label>
+      <select class="select" id="f-target" data-filter="target">
+        <option value="">All targets</option>
+        {% for s in campaigns|map(attribute="target_name")|unique|sort %}<option value="{{ s }}">{{ s }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label class="label" for="f-persona">Persona</label>
+      <select class="select" id="f-persona" data-filter="persona">
+        <option value="">All personas</option>
+        {% for s in campaigns|map(attribute="profile")|unique|sort %}<option value="{{ s }}">{{ s }}</option>{% endfor %}
+      </select>
+    </div>
+    <span class="count" data-filter-count aria-live="polite">{{ campaigns|length }} campaign{{ 's' if campaigns|length != 1 }}</span>
+  </div>
+  {% endif %}
+  {% with filterable=True %}{% include "_campaign_table.html" %}{% endwith %}
+</section>
 {% endblock %}

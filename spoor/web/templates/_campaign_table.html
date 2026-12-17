@@ -1,22 +1,34 @@
-{% if campaigns %}
-<figure>
-<table>
-  <thead><tr><th>#</th><th>Target</th><th>Persona</th><th>Seed</th><th>Started</th><th>Status</th><th>Steps</th></tr></thead>
+{#- Campaign rows. Expects `campaigns`; `filterable` adds data attributes for the filter bar. -#}
+<div class="table-wrap">
+<table class="table">
+  <thead>
+    <tr><th scope="col">Campaign</th><th scope="col">Target</th><th scope="col" class="hide-sm">Persona</th><th scope="col">Seed</th>
+        <th scope="col" class="hide-sm">Started (UTC)</th><th scope="col">Status</th><th scope="col" class="hide-sm">Progress</th></tr>
+  </thead>
   <tbody>
   {% for c in campaigns %}
-    <tr>
-      <td><a href="/campaigns/{{ c.id }}">#{{ c.id }}</a></td>
+    {% set pct = (100 * c.finished_steps / c.total_steps)|round|int if c.total_steps else 0 %}
+    <tr class="data-row" data-row data-status="{{ c.status }}" data-target="{{ c.target_name }}" data-persona="{{ c.profile }}">
+      <td><a class="row-link mono" href="/campaigns/{{ c.id }}">#{{ c.id }}</a> <span class="faint xs">{{ c.trigger }}</span></td>
       <td>{{ c.target_name }}</td>
-      <td>{% if c.revealed_at %}{{ c.profile }}{% else %}<span class="muted">hidden</span>{% endif %}</td>
-      <td><code>{{ c.seed }}</code></td>
-      <td>{{ c.created_at|ts }}</td>
-      <td><span class="pill {{ c.status }}">{{ c.status }}</span></td>
-      <td>{{ c.finished_steps }} / {{ c.total_steps }}</td>
+      <td class="hide-sm">{{ c.profile }}</td>
+      <td class="mono">{{ c.seed }}</td>
+      <td class="mono hide-sm">{{ c.created_at|ts }}</td>
+      <td>{{ ui.badge(c.status) }}</td>
+      <td class="hide-sm"><div class="mini-progress"><div class="progress"><span style="width: {{ pct }}%"></span></div><span class="mono xs muted">{{ c.finished_steps }}/{{ c.total_steps }}</span></div></td>
     </tr>
   {% endfor %}
+  {% if filterable %}
+    <tr data-filter-empty hidden><td colspan="7"><div class="empty" style="padding: var(--s-6)"><h3>No matching campaigns</h3><p>Try clearing a filter.</p></div></td></tr>
+  {% endif %}
   </tbody>
 </table>
-</figure>
-{% else %}
-<p class="muted">No campaigns yet.</p>
+</div>
+{% if not campaigns %}
+<div class="empty">
+  <div class="empty-icon">{{ ui.icon("campaigns") }}</div>
+  <h3>No campaigns yet</h3>
+  <p>Run one from the dashboard. Each campaign gets a seed you can replay later.</p>
+  <a class="btn btn-primary" href="/">{{ ui.icon("zap") }} Go to dashboard</a>
+</div>
 {% endif %}

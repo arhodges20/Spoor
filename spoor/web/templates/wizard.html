@@ -1,57 +1,111 @@
 {% extends "base.html" %}
+{% import "_macros.html" as ui %}
 {% block title %}Setup{% endblock %}
-{% block content %}
-<h1>Set up Spoor</h1>
-<nav aria-label="breadcrumb">
-  <ul>{% for name in steps %}<li>{% if loop.index == step %}<strong>{{ loop.index }}. {{ name }}</strong>{% elif loop.index < step %}<a href="/wizard?step={{ loop.index }}">{{ loop.index }}. {{ name }}</a>{% else %}{{ loop.index }}. {{ name }}{% endif %}</li>{% endfor %}</ul>
-</nav>
+{% block body %}
+<div class="wizard-page">
+  <div class="wizard-top">
+    <span class="brand">{{ ui.logo_mark() }}{{ ui.wordmark() }}</span>
+    <button type="button" class="btn btn-ghost btn-icon btn-sm theme-toggle" data-theme-toggle aria-label="Toggle theme">{{ ui.icon("moon", "i-moon") }}{{ ui.icon("sun", "i-sun") }}</button>
+  </div>
 
-{% if step == 1 %}
-<article>
-  <h3>1. Scope</h3>
-  <p>Which lab subnets may Spoor touch? Targets outside these CIDRs, and any public address, are always refused.</p>
-  <form method="post" action="/wizard/scope">
-    <label>Allowed CIDRs <small>(one per line)</small>
-      <textarea name="scope_cidrs" rows="3" required placeholder="192.168.56.0/24">{{ settings.scope_cidrs|join('\n') }}</textarea>
-    </label>
-    <button type="submit">Next</button>
-  </form>
-</article>
-{% elif step == 2 %}
-<article>
-  <h3>2. First target</h3>
-  <p>A Windows VM you own, with a lab-only local admin account (e.g. <code>spoor-svc</code>). Run
-     <code>scripts/Enable-SpoorTarget.ps1 -SpoorHost {{ advertise_host }}</code> on it first.
-     The password is encrypted at rest and never shown again.</p>
-  {% with t=None, action="/wizard/target", submit="Add target" %}{% include "_target_form.html" %}{% endwith %}
-</article>
-{% elif step == 3 %}
-<article>
-  <h3>3. Preflight</h3>
-  {% if target %}
-    <p>Checks connectivity, credentials and logging on <strong>{{ target.name }}</strong>. Fix any ✗, then re-run. ⚠ is OK.</p>
-    {% include "_preflight.html" %}
-    {% include "_preflight_button.html" %}
-    <p><a href="/wizard?step=4" role="button">Next</a></p>
-  {% else %}
-    <p>Add a target first. <a href="/wizard?step=2">Back</a></p>
-  {% endif %}
-</article>
-{% elif step == 4 %}
-<article>
-  <h3>4. Campaign settings</h3>
-  <p>For a first run: Easy, Low noise, linger 5 min, commodity-loader, system changes on.</p>
-  <form method="post" action="/wizard/settings">
-    {% include "_campaign_settings.html" %}
-    <button type="submit">Next</button>
-  </form>
-</article>
-{% else %}
-<article>
-  <h3>5. Finish</h3>
-  <p>Spoor will stay <strong>paused</strong> until you press Start on the dashboard, or run a single campaign with
-     <em>Run campaign now</em>.</p>
-  <form method="post" action="/wizard/finish"><button type="submit" class="big">Finish setup</button></form>
-</article>
-{% endif %}
+  <ol class="stepper" aria-label="Setup progress">
+    {% for name in steps %}
+    <li class="{{ 'done' if loop.index < step else ('current' if loop.index == step else '') }}" {% if loop.index == step %}aria-current="step"{% endif %}>
+      {% if loop.index < step %}<a href="/wizard?step={{ loop.index }}">{% endif %}
+      <span class="step-dot">{% if loop.index < step %}{{ ui.icon("check") }}{% else %}{{ loop.index }}{% endif %}</span>
+      <span class="step-name">{{ name }}</span>
+      {% if loop.index < step %}</a>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+
+  <main id="main" class="wizard card" tabindex="-1">
+    <div class="card-body">
+    <p class="eyebrow">Step {{ step }} of {{ steps|length }}</p>
+    {% if step == 1 %}
+      <h1>Scope</h1>
+      <p class="lead">Which lab subnets may Spoor touch? Targets outside these ranges, and any public address, are always refused.</p>
+      <form method="post" action="/wizard/scope" class="stack">
+        <div class="field">
+          <label class="label" for="scope_cidrs">Allowed CIDRs <span class="opt">(one per line)</span></label>
+          <textarea class="textarea mono" id="scope_cidrs" name="scope_cidrs" rows="4" required spellcheck="false"
+                    placeholder="192.168.56.0/24&#10;10.20.0.0/16">{{ settings.scope_cidrs|join('\n') }}</textarea>
+          <span class="hint">Example: <code>192.168.56.0/24</code> for a VirtualBox host-only network. RFC 1918, link-local and ULA ranges only.</span>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">{{ ui.spinner() }}Next {{ ui.icon("arrow-right", "btn-icon-default") }}</button>
+        </div>
+      </form>
+
+    {% elif step == 2 %}
+      <h1>First target</h1>
+      <p class="lead">A Windows VM you own, with a lab-only local admin account such as <code>spoor-svc</code>.</p>
+      <div class="callout info" style="margin-bottom: var(--s-6)">{{ ui.icon("terminal") }}
+        <div><strong>Prepare the VM first</strong>
+          Run this on the target as Administrator:
+          <div class="code mt-2"><pre>scripts\Enable-SpoorTarget.ps1 -SpoorHost {{ advertise_host }}</pre>{{ ui.copy_button("scripts\\Enable-SpoorTarget.ps1 -SpoorHost " ~ advertise_host, "Copy command") }}</div>
+        </div>
+      </div>
+      {% with t=None, action="/wizard/target", submit="Add target", drawer=False, back="/wizard?step=1" %}{% include "_target_form.html" %}{% endwith %}
+
+    {% elif step == 3 %}
+      <h1>Preflight</h1>
+      {% if target %}
+        <p class="lead">Checks connectivity, credentials and logging on <strong>{{ target.name }}</strong>
+          (<span class="mono">{{ target.host }}</span>). Fix any failures, then re-run. Warnings are OK.</p>
+        <span id="pf-badge-{{ target.id }}" hidden></span>
+        <div class="card" style="background: var(--raised)">
+          {% include "_preflight.html" %}
+        </div>
+        <div class="form-actions mt-6">
+          <a class="btn btn-ghost" href="/wizard?step=2">{{ ui.icon("chevron-left") }} Back</a>
+          <a class="btn btn-primary" href="/wizard?step=4">Next {{ ui.icon("arrow-right") }}</a>
+        </div>
+      {% else %}
+        <p class="lead">Add a target first.</p>
+        <div class="form-actions"><a class="btn btn-primary" href="/wizard?step=2">{{ ui.icon("chevron-left") }} Add a target</a></div>
+      {% endif %}
+
+    {% elif step == 4 %}
+      <h1>Campaign settings</h1>
+      <p class="lead">For a first run we suggest Easy, low noise, a 5-minute linger and the commodity-loader persona. You can change all of this later in Settings.</p>
+      <form method="post" action="/wizard/settings" class="stack">
+        {{ ui.tactics_field(settings) }}
+        {{ ui.channels_field(settings) }}
+        {{ ui.difficulty_field(settings) }}
+        {{ ui.noise_field(settings) }}
+        <div class="form-grid">
+          {{ ui.persona_field(settings) }}
+          {{ ui.linger_field(settings) }}
+        </div>
+        {{ ui.system_changes_field(settings) }}
+        <div class="form-actions">
+          <a class="btn btn-ghost" href="/wizard?step=3">{{ ui.icon("chevron-left") }} Back</a>
+          <button type="submit" class="btn btn-primary">{{ ui.spinner() }}Next {{ ui.icon("arrow-right", "btn-icon-default") }}</button>
+        </div>
+      </form>
+
+    {% else %}
+      <h1>Ready to hunt</h1>
+      <p class="lead">Spoor stays <strong>paused</strong> until you press <em>Start continuous mode</em> on the dashboard,
+        or run a single campaign with <em>Run campaign now</em>.</p>
+      <dl class="summary-list">
+        <dt>Scope</dt><dd class="mono">{{ settings.scope_cidrs|join(', ') or '—' }}</dd>
+        <dt>Target</dt><dd>{% if target %}{{ target.name }} <span class="mono faint">{{ target.host }}</span> {{ ui.badge(target.preflight_status) }}{% else %}—{% endif %}</dd>
+        <dt>Persona</dt><dd>{{ settings.profile }}</dd>
+        <dt>Difficulty</dt><dd>{{ DIFFICULTY.get(settings.difficulty, settings.difficulty) }}</dd>
+        <dt>System changes</dt><dd>{{ 'Allowed' if settings.allow_system_changes else 'Off' }}</dd>
+      </dl>
+      <form method="post" action="/wizard/finish" class="form-actions mt-6">
+        <a class="btn btn-ghost" href="/wizard?step=4">{{ ui.icon("chevron-left") }} Back</a>
+        <button type="submit" class="btn btn-primary btn-lg">{{ ui.spinner() }}Finish setup {{ ui.icon("check", "btn-icon-default") }}</button>
+      </form>
+    {% endif %}
+    </div>
+  </main>
+  <footer class="wizard-foot">
+    <div class="banner">{{ banner }}</div>
+    <div>Spoor v{{ version }} · Leave tracks. Learn to hunt.</div>
+  </footer>
+</div>
 {% endblock %}

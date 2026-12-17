@@ -1,37 +1,50 @@
+{% import "_macros.html" as ui %}
 <!doctype html>
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
   <title>{% block title %}Spoor{% endblock %} · Spoor</title>
-  <link rel="stylesheet" href="/static/pico.min.css">
+  <script>
+    /* Apply the saved theme before first paint (no flash). */
+    try { var t = localStorage.getItem("spoor-theme"); if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); } catch (e) {}
+  </script>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/spoor.css">
   <script src="/static/htmx.min.js" defer></script>
+  <script src="/static/spoor.js" defer></script>
 </head>
 <body>
-  <header class="container">
-    <nav>
-      <ul>
-        <li><a href="/" class="brand"><span class="mascot" aria-hidden="true">🦎</span> <strong>Spoor</strong></a></li>
-      </ul>
-      <ul>
-        <li><a href="/">Dashboard</a></li>
-        <li><a href="/campaigns">Campaigns</a></li>
-        <li><a href="/targets">Targets</a></li>
-        <li><a href="/settings">Settings</a></li>
-      </ul>
-    </nav>
-  </header>
-  <main class="container">
-    {% if ok %}<p class="flash ok" role="status">{{ ok }}</p>{% endif %}
-    {% if err %}<p class="flash err" role="alert">{{ err }}</p>{% endif %}
-    {% block content %}{% endblock %}
-  </main>
-  <footer class="container">
-    <small>
-      <strong>{{ banner }}</strong><br>
-      Spoor v{{ version }} · Leave tracks. Learn to hunt.
-    </small>
-  </footer>
+  <a class="skip-link" href="#main">Skip to content</a>
+  {% block body %}{% endblock %}
+
+  <div class="toasts" role="status" aria-live="polite" aria-atomic="false">
+    {% if ok %}
+    <div class="toast ok">{{ ui.icon("check-circle") }}<div class="toast-msg">{{ ok }}</div>
+      <button type="button" class="btn btn-ghost btn-icon btn-sm" data-toast-close aria-label="Dismiss">{{ ui.icon("x") }}</button></div>
+    {% endif %}
+    {% if err %}
+    <div class="toast err" role="alert">{{ ui.icon("alert") }}<div class="toast-msg">{{ err }}</div>
+      <button type="button" class="btn btn-ghost btn-icon btn-sm" data-toast-close aria-label="Dismiss">{{ ui.icon("x") }}</button></div>
+    {% endif %}
+  </div>
+  <div id="sr-live" class="sr-only" aria-live="polite"></div>
+
+  <dialog id="confirm-modal" class="modal" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+    <form method="dialog">
+      <div class="modal-body">
+        <div class="modal-icon">{{ ui.icon("alert") }}</div>
+        <div>
+          <h2 id="confirm-title">Are you sure?</h2>
+          <p id="confirm-body"></p>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="submit" value="cancel" class="btn btn-secondary" id="confirm-cancel">Cancel</button>
+        <button type="submit" value="ok" class="btn btn-primary" id="confirm-ok">Confirm</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>
